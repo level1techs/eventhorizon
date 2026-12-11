@@ -1,0 +1,17 @@
+FROM python:3.13-slim
+
+ARG VERSION=0.1.0
+LABEL org.opencontainers.image.title="Event Horizon OpenWEC bridge" \
+      org.opencontainers.image.version="${VERSION}"
+
+WORKDIR /app
+
+# Pinned: the bridge's error handling depends on httpx's exception hierarchy.
+COPY requirements-bridge.txt .
+RUN pip install --no-cache-dir -r requirements-bridge.txt
+
+COPY bridge.py .
+
+EXPOSE 9000
+
+CMD ["python3", "bridge.py"]

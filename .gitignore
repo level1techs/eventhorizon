@@ -1,0 +1,32 @@
+# Dependencies and build output
+node_modules/
+frontend/dist/
+
+# Python
+__pycache__/
+*.pyc
+
+# Local configuration and secrets
+.env
+.env.local
+certs/
+*.pem
+*.key
+*.srl
+
+# Databases and runtime state
+*.db
+*.db-wal
+*.db-shm
+data/
+# Vendored Sysmon profiles and provenance ship with the source tree.
+!backend/app/data/
+!backend/app/data/*.xml
+!backend/app/data/*.md
+
+# One-off backups left by hand edits
+*.bak-*
+
+# OS and logs
+.DS_Store
+*.log

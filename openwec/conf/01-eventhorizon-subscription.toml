@@ -1,0 +1,35 @@
+uuid = "e493fa95-4810-4c61-8ac7-7fa8d028a144"
+name = "eventhorizon-all"
+
+query = """
+<QueryList>
+    <Query Id="0" Path="Security">
+        <Select Path="Security">*</Select>
+        <Select Path="System">*</Select>
+        <Select Path="Application">*</Select>
+        <Select Path="Microsoft-Windows-Sysmon/Operational">*</Select>
+        <Select Path="Microsoft-Windows-PowerShell/Operational">*</Select>
+        <Select Path="Windows PowerShell">*</Select>
+        <Select Path="Microsoft-Windows-Windows Defender/Operational">*</Select>
+        <Select Path="Microsoft-Windows-TaskScheduler/Operational">*</Select>
+        <Select Path="Microsoft-Windows-WinRM/Operational">*</Select>
+        <Select Path="ForwardedEvents">*</Select>
+    </Query>
+</QueryList>
+"""
+
+[options]
+enabled = true
+content_format = "RenderedText"
+read_existing_events = false
+max_time = 30
+heartbeat_interval = 900
+connection_retry_count = 10
+connection_retry_interval = 60
+max_envelope_size = 512000
+ignore_channel_error = true
+
+[[outputs]]
+driver = "Tcp"
+format = "Json"
+config = { addr = "tcp-bridge", port = 9000 }

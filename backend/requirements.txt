@@ -1,0 +1,12 @@
+fastapi==0.116.1
+# Static-file path containment comes from this dependency (backend/app/main.py); pin it exactly.
+starlette==0.47.3
+uvicorn[standard]==0.35.0
+pydantic==2.13.4
+pydantic-settings==2.10.1
+aiosqlite==0.20.0
+python-multipart==0.0.18
+httpx==0.28.1
+sse-starlette==2.2.1
+# Issues the CA and server certificates; pinned exactly like the rest.
+cryptography==51.0.1

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="mark-title">
+  <title id="mark-title">Event Horizon mark</title>
+  <!-- Event Horizon: an event-horizon ring with an accretion disk, drawn as PCB traces.
+       Stroke weights are tuned to read at 24-48 px. -->
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <!-- far half of the accretion disk, behind the ring -->
+    <path d="M5.37 40.65 A 28 6.5 -18 0 1 58.63 23.35"
+          stroke="#bfe43f" stroke-width="2" opacity=".45"/>
+    <!-- event-horizon ring -->
+    <circle cx="32" cy="32" r="18.5" stroke="#12afc4" stroke-width="2.4"/>
+    <!-- core void -->
+    <circle cx="32" cy="32" r="7.8" fill="#030a0e" stroke="none"/>
+    <!-- near half of the accretion disk, in front of the ring -->
+    <path d="M58.63 23.35 A 28 6.5 -18 0 1 5.37 40.65"
+          stroke="#bfe43f" stroke-width="2.2"/>
+    <!-- PCB traces terminating in pads -->
+    <path d="M32 13.5V8.5H26" stroke="#12afc4" stroke-width="2.1"/>
+    <path d="M50.5 32H56V40.5" stroke="#12afc4" stroke-width="2.1"/>
+    <path d="M19.6 41.4L13.2 47.8V54" stroke="#12afc4" stroke-width="2.1"/>
+  </g>
+  <g fill="#12afc4">
+    <circle cx="23.9" cy="8.5" r="2.3"/>
+    <circle cx="56" cy="42.8" r="2.3"/>
+    <circle cx="13.2" cy="56.3" r="2.3"/>
+  </g>
+</svg>

@@ -1,0 +1,34 @@
+[server]
+node_name = "eventhorizon"
+db_sync_interval = 5
+flush_heartbeats_interval = 5
+
+[database]
+type = "SQLite"
+path = "/var/lib/openwec/db/openwec.sqlite"
+
+[[collectors]]
+# Rendered at container start by openwec/entrypoint.sh; __WEF_HOSTNAME__ is
+# replaced with the WEF host the collector validates and writes to
+# /certs/wef-hostname (WELC_WEF_HOSTNAME, or the host of WELC_PUBLIC_URL).
+# OpenWEC embeds this value verbatim in the EndTo/NotifyTo URLs of the
+# subscription served to Windows clients, so it must be resolvable from the
+# endpoints and present in the server certificate SAN.
+hostname = "__WEF_HOSTNAME__"
+listen_address = "0.0.0.0"
+listen_port = 5986
+# 4 MiB, eight times the subscription's max_envelope_size (512000).  A request
+# over the limit gets HTTP 400 and the client re-sends the same envelope
+# forever, so keep it well above the envelope size; check OpenWEC's access log
+# for 400s after changing either.
+max_content_length = 4194304
+
+[collectors.authentication]
+type = "Tls"
+ca_certificate = "/certs/ca.pem"
+server_private_key = "/certs/server-key.pem"
+server_certificate = "/certs/server-cert.pem"
+
+[logging]
+verbosity = "info"
+access_logs = "stdout"

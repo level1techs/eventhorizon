@@ -1,0 +1,1 @@
+function e(e,t=5e3){let n=!1,r=!1,i=!1,a=-1/0,o=null;function s(){if(i||n||o!==null)return;let e=a+t-Date.now();if(e<=0){c();return}o=setTimeout(()=>{o=null,c()},e)}async function c(){if(!i){r=!1,n=!0,a=Date.now();try{await e()}catch{}finally{n=!1,r&&s()}}}return{request(){if(!i){if(n){r=!0;return}s()}},cancel(){i=!0,r=!1,o!==null&&(clearTimeout(o),o=null)}}}export{e as t};

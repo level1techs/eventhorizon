@@ -1,0 +1,23 @@
+# Build context of the collector image (docker-compose.yml: build: .).  The
+# image copies only backend/requirements.txt, backend/app/, backend/static/,
+# docker-entrypoint.sh and run.sh; keep everything else out of the context,
+# above all certificates, keys, .env and databases on a deployment host.
+.git
+.gitignore
+.dockerignore
+.env
+.env.*
+certs
+data
+**/*.pem
+**/*.key
+**/*.db
+**/*.db-wal
+**/*.db-shm
+**/__pycache__
+**/*.pyc
+backend/tests
+docs
+frontend
+openwec
+*.log
