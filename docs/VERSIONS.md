@@ -40,20 +40,16 @@ tag, and record each release here.
 | Image | Digest reference |
 | --- | --- |
 | Collector | `ghcr.io/level1techs/eventhorizon@sha256:c7f5c21414aeac1b74c59a7a838fed62a194eee3947eac2e84a6661bea752a01` |
-| Bridge | not recorded: the package still denies anonymous access (see below) |
-| OpenWEC wrapper | not recorded: the package still denies anonymous access (see below) |
+| Bridge | `ghcr.io/level1techs/eventhorizon-bridge@sha256:8361b6801668e551707bbee080656e6eaea85695077a37c071644bad6fb5221b` |
+| OpenWEC wrapper | `ghcr.io/level1techs/eventhorizon-openwec@sha256:8a5f30e1e2653110ab10fc9d1da5ced08905f657c23584bbf97a5881fc37caaa` |
 
-GHCR visibility was checked on 2026-12-12, after the release. The collector
-package is **public**: a host with no Docker credentials (no `~/.docker/config.json`,
-no credential helper) pulled both the tag and the digest above anonymously.
-`eventhorizon-bridge` and `eventhorizon-openwec` are still **private**: an
-anonymous `docker pull` of either returns `unauthorized`, GHCR issues no
-anonymous pull token for them, and their package pages return 404. Their digests
-therefore cannot be resolved, and `docker-compose.release.pinned.yml` still pins
-v0.1.13 until all three can be recorded together. Set each package to public
-(package settings, "Danger Zone") or authenticate consumers with a token that has
-`read:packages`; `docs/DISTRIBUTION.md`, "GHCR visibility and authentication",
-has the steps.
+All three packages are **public**. On 2026-12-12, a host with no Docker
+credentials (an empty `DOCKER_CONFIG`, no `~/.docker/config.json`, no credential
+helper) pulled every v0.1.14 image anonymously. Polling began at 23:11:19Z: the
+collector was already public, the OpenWEC wrapper succeeded at 23:13:23Z and the
+bridge at 23:13:47Z. Each digest above was then resolved from a fresh anonymous
+`docker pull` at 23:14Z, and `docker-compose.release.pinned.yml` pins these three
+digests.
 
 ### Published images (v0.1.13) - previous release
 
@@ -67,10 +63,10 @@ pinned to that release.
 | OpenWEC wrapper | `ghcr.io/level1techs/eventhorizon-openwec@sha256:0ad027911d951dadfc5b1207cb1c6e611695f1762f6fb2eec9ad537f99cde694` |
 
 The OpenWEC wrapper does not build upstream OpenWEC. It starts from the digest
-below and copies three files into it. The wrapper therefore has the same
-version, revision and platform pin as the upstream image, and its
-`org.opencontainers.image.version` is the upstream release, not the Event
-Horizon tag.
+below and copies three files into it. The OpenWEC binary inside therefore has
+the upstream version, revision and platform pin (v0.3.0 below), while the
+published wrapper image carries the Event Horizon release labels:
+`org.opencontainers.image.version` is `0.1.14`, set by the release workflow.
 
 ## Python
 

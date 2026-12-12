@@ -1,8 +1,8 @@
 # Digest-pinned Event Horizon release stack: regenerate per release.
 #
-# Still pinned to v0.1.13: the v0.1.14 bridge and OpenWEC wrapper packages are
-# private, so their digests cannot be resolved yet. Regenerate all three lines
-# together once they are public (see docs/VERSIONS.md, "Published images").
+# Pinned to v0.1.14: all three packages are public and were pulled anonymously
+# on 2026-12-12; the digests are recorded in docs/VERSIONS.md, "Published
+# images (v0.1.14)".
 #
 # This file is a copy of docker-compose.release.yml with each image: line
 # replaced by the immutable digest published by the release workflow.  Do not
@@ -26,7 +26,7 @@ x-logging: &default-logging
 
 services:
   eventhorizon:
-    image: ghcr.io/level1techs/eventhorizon@sha256:3458230350338d84140b6ef418f750a265fcac5b0b2f89a156eb58ff2a805e69
+    image: ghcr.io/level1techs/eventhorizon@sha256:c7f5c21414aeac1b74c59a7a838fed62a194eee3947eac2e84a6661bea752a01
     ports:
       # WELC_BIND_ADDRESS empty: every interface (IPv4 and IPv6).  Set it to
       # 127.0.0.1 behind a reverse proxy on the same host.
@@ -84,7 +84,7 @@ services:
     logging: *default-logging
 
   openwec:
-    image: ghcr.io/level1techs/eventhorizon-openwec@sha256:0ad027911d951dadfc5b1207cb1c6e611695f1762f6fb2eec9ad537f99cde694
+    image: ghcr.io/level1techs/eventhorizon-openwec@sha256:8a5f30e1e2653110ab10fc9d1da5ced08905f657c23584bbf97a5881fc37caaa
     ports:
       # WELC_WEF_BIND_ADDRESS empty: every interface.  Windows clients connect here.
       - "${WELC_WEF_BIND_ADDRESS:-}:5986:5986"
@@ -124,7 +124,7 @@ services:
     logging: *default-logging
 
   tcp-bridge:
-    image: ghcr.io/level1techs/eventhorizon-bridge@sha256:83d9fed70e364946dc39dbb28738e8cb267977b0e0cb47b905f23dea411cb333
+    image: ghcr.io/level1techs/eventhorizon-bridge@sha256:8361b6801668e551707bbee080656e6eaea85695077a37c071644bad6fb5221b
     # Documentation only: `expose` neither grants nor restricts access.  The
     # `wef` and `backend` networks decide who can connect.
     expose:

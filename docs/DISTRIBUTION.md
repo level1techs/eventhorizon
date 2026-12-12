@@ -131,7 +131,9 @@ A package published to GHCR is **private by default**, even when the source
 repository is public. Public pulls work only after a package administrator
 changes the package visibility to public (package page, "Package settings",
 "Danger Zone"). Do this for all three packages after the first release, or
-grant anonymous pull through an organization policy.
+grant anonymous pull through an organization policy. All three v0.1.14
+packages are public; `docs/VERSIONS.md`, "Published images", records the
+anonymous verification.
 
 For a private package, authenticate before pulling. A classic personal access
 token with `read:packages`, or a fine-grained token with package read access:
@@ -421,5 +423,7 @@ input. The workflow builds and pushes all three images for linux/amd64 with
 provenance and SBOM attestations, then writes the image references and digests
 to the job summary. It does not push to any other registry.
 
-After the first run, set the three GHCR packages to public if anonymous pulls
-are intended. `docs/VERSIONS.md` records the image names and the OpenWEC pin.
+The three v0.1.14 packages are public. A new package (or a new organization)
+still starts private, so set each package, or the organization policy, to
+public before announcing anonymous pulls. `docs/VERSIONS.md` records the image
+names, digests and the OpenWEC pin.

@@ -15,12 +15,11 @@ Items to close before Event Horizon is published for other operators.
       bridge and OpenWEC wrapper for linux/amd64 with provenance and SBOM.
 - [x] Run the publish workflow for a release tag and confirm the images pull on
       a clean host. `v0.1.14` published successfully on 2026-12-12 (run
-      49035906635); an anonymous `docker pull` of the collector tag and digest
-      succeeds from a host with no Docker credentials. The
-      `eventhorizon-bridge` and `eventhorizon-openwec` packages are still
-      **private** (anonymous pulls return `unauthorized`, package pages 404), so
-      they remain unconfirmed. Set those two packages to public if anonymous
-      pulls are intended, then record their digests in `docs/VERSIONS.md`.
+      49035906635). All three packages (`eventhorizon`,
+      `eventhorizon-bridge`, `eventhorizon-openwec`) are public: an anonymous
+      `docker pull` of every image, from a host with no Docker credentials,
+      succeeded on 2026-12-12 at 23:13:47Z. The three digests are recorded in
+      `docs/VERSIONS.md` and pinned in `docker-compose.release.pinned.yml`.
 - [ ] Pin image digests. `openwec` is pinned to v0.3.0 by digest; the collector
       and bridge images are still built from this tree on the floating
       `python:3.13-slim` tag. The published first-party images follow the
