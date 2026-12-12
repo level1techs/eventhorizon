@@ -5,6 +5,7 @@ consumer downloads: every service names a first-party image under
 ghcr.io/level1techs, nothing builds, and all state is in named volumes.  The
 checks here keep a checkout path from creeping back in.
 """
+import re
 import unittest
 from pathlib import Path
 
@@ -12,6 +13,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 RELEASE = ROOT / "docker-compose.release.yml"
+PINNED = ROOT / "docker-compose.release.pinned.yml"
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 IMAGE_PREFIX = "ghcr.io/level1techs/"
 
@@ -165,6 +167,39 @@ class ReleaseComposeTest(unittest.TestCase):
         matches = [volume for volume in service.get("volumes", []) if volume["target"] == target]
         self.assertEqual(len(matches), 1, (target, matches))
         return matches[0]
+
+
+class PinnedReleaseComposeTest(unittest.TestCase):
+    """The digest-pinned copy must track the release compose services."""
+
+    def setUp(self):
+        self.compose = yaml.safe_load(PINNED.read_text(encoding="utf-8"))
+        self.release = load()
+
+    def test_every_image_is_pinned_by_digest(self):
+        expected = {
+            "eventhorizon": "eventhorizon",
+            "openwec": "eventhorizon-openwec",
+            "tcp-bridge": "eventhorizon-bridge",
+        }
+        self.assertEqual(set(self.compose["services"]), set(expected))
+        for service, repository in expected.items():
+            image = self.compose["services"][service]["image"]
+            self.assertRegex(
+                image,
+                rf"^{re.escape(IMAGE_PREFIX + repository)}@sha256:[0-9a-f]{{64}}$",
+            )
+
+    def test_the_pinned_file_has_the_same_services_and_volumes(self):
+        self.assertEqual(
+            set(self.compose["services"]), set(self.release["services"])
+        )
+        self.assertEqual(self.compose["volumes"], self.release["volumes"])
+        self.assertEqual(self.compose["networks"], self.release["networks"])
+
+    def test_the_pinned_file_documents_regeneration(self):
+        text = PINNED.read_text(encoding="utf-8")
+        self.assertIn("regenerate per release", text.lower())
 
 
 class PublishWorkflowTest(unittest.TestCase):

@@ -15,12 +15,14 @@ Items to close before Event Horizon is published for other operators.
       bridge and OpenWEC wrapper for linux/amd64 with provenance and SBOM.
 - [ ] Run the publish workflow for the first release tag and confirm all three
       images pull on a clean host. Set the GHCR packages to public if anonymous
-      pulls are intended.
+      pulls are intended. On 2026-12-12 the v0.1.13 packages were still private:
+      anonymous pulls of all three digests returned `unauthorized`.
 - [ ] Pin image digests. `openwec` is pinned to v0.3.0 by digest; the collector
       and bridge images are still built from this tree on the floating
       `python:3.13-slim` tag. The published first-party images follow the
       repository tag; `docs/DISTRIBUTION.md` shows how to pin them by digest in
-      a deployment.
+      a deployment. `docker-compose.release.pinned.yml` pins the three
+      first-party images for the current release; regenerate it per release.
 - [ ] Tag a version and record it as the default `version` in
       `backend/app/config.py` (reported as `WELC_VERSION`) and as the
       `VERSION` build argument of `Dockerfile` and `openwec/Dockerfile.bridge`.

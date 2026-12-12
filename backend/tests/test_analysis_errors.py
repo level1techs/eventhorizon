@@ -22,7 +22,10 @@ from unittest import mock
 from app.config import settings
 from tests.api_case import ApiCase
 
-LLM_SETTINGS = ("llm_enabled", "llm_endpoint", "llm_api_key", "llm_model", "llm_timeout", "llm_max_tokens")
+LLM_SETTINGS = (
+    "llm_enabled", "llm_endpoint", "llm_api_key", "llm_model", "llm_timeout",
+    "llm_max_tokens", "llm_max_events", "llm_max_message_chars", "llm_max_prompt_chars",
+)
 HOLD = object()  # an answer that never comes
 
 
@@ -150,6 +153,33 @@ class AnalyzeFailureTest(ApiCase):
         self.assertEqual(self.failure(413, "llm_prompt_too_large")["upstream_status"], 400)
         self.assertEqual(self.failure(413, "llm_prompt_too_large")["upstream_status"], 413)
         self.failure(502, "llm_http_error")  # a 400 about something else
+
+    def test_a_prompt_over_the_configured_cap_is_a_413_without_calling_the_model(self):
+        settings.llm_max_prompt_chars = 200
+        self.event_id = self.insert_event(message="x" * 1000)
+        response = self.analyze()
+        self.assertEqual(response.status_code, 413, response.text)
+        body = response.json()
+        self.assertEqual(body["code"], "llm_prompt_too_large")
+        self.assertGreater(body["prompt_chars"], 200)
+        self.assertEqual(body["max_prompt_chars"], 200)
+        self.assertEqual(self.server.requests, [])
+
+    def test_configured_event_and_message_caps_shape_the_prompt(self):
+        settings.llm_max_events = 2
+        settings.llm_max_message_chars = 10
+        second = self.insert_event(message="B" * 100)
+        third = self.insert_event(message="C" * 100)
+        self.answer((200, completion(ANALYSIS)))
+        response = self.analyze({"event_ids": [self.event_id, second, third]})
+        self.assertEqual(response.status_code, 200, response.text)
+        prompt = self.server.requests[0]["body"]["messages"][1]["content"]
+        self.assertIn("Showing 2 of 3 evidence events", prompt)
+        self.assertIn("1 omitted; the first 2 were kept", prompt)
+        self.assertIn("truncated to 10 characters", prompt)
+        self.assertIn("An account … [truncated]", prompt)
+        self.assertIn("BBBBBBBBBB … [truncated]", prompt)
+        self.assertNotIn("BBBBBBBBBBB", prompt)
 
     def test_a_malformed_answer_is_a_502(self):
         self.answer((200, {"choices": []}), (200, b"<html>gateway</html>"), (200, {"id": "no choices"}))

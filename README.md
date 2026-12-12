@@ -192,6 +192,8 @@ working name.
 | Document | What it covers |
 | --- | --- |
 | `docs/DISTRIBUTION.md` | Published images, tags and digests, pull-only deployment, upgrades and volume backups |
+| `docs/NEW-HOST.md` | New-host checklist: requirements, first run, certificates, ingest auth, upgrades, backup, troubleshooting |
+| `docs/LOCAL-LLM.md` | Running a small local GPU model: llama.cpp, vLLM, Ollama, networking and prompt caps |
 | `docs/CONFIGURATION.md` | Every setting, auth and TLS modes, the API, upgrades and rollback |
 | `docs/INGEST-FORWARDERS.md` | The Windows forwarders, native WEF and the laptop script |
 | `docs/LINUX-HELPER.md` | The Linux script and its shipper, per distribution |

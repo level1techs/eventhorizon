@@ -19,13 +19,19 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Iterable, Mapping, Sequence
 
-# Hard bounds applied to every analysis prompt.
+# Default bounds applied to every analysis prompt.  The collector exposes
+# them as WELC_LLM_MAX_EVENTS, WELC_LLM_MAX_MESSAGE_CHARS and
+# WELC_LLM_MAX_PROMPT_CHARS so a small-GPU installation can lower them.
 MAX_EVENTS = 50
 MAX_MESSAGE_CHARS = 4000
 # Proactive request-size guard.  ~400 KB of English text is roughly 100k-130k
 # tokens, comfortably inside a 1M-token model and far above what the event
 # bounds below can produce (50 * (4000 + ~200) chars).
 MAX_PROMPT_CHARS = 400_000
+
+# The thread-summary selection keeps this many leading events (the anchor and
+# initial activity) before keeping the most recent ones.
+_HEAD_EVENTS = 10
 
 MODES = ("explain", "pattern", "thread_summary")
 
@@ -67,32 +73,43 @@ def _event_id(event: Mapping) -> int:
         return 0
 
 
-def _select_events(rows: Sequence[Mapping], mode: str) -> tuple[list[Mapping], int]:
-    """Pick at most ``MAX_EVENTS`` events.
+def _select_events(
+    rows: Sequence[Mapping], mode: str, max_events: int = MAX_EVENTS
+) -> tuple[list[Mapping], int]:
+    """Pick at most ``max_events`` events.
 
     Thread summaries are ordered chronologically.  When a chain is longer than
     the cap we keep the first 10 events (the anchor/initial activity) and the
-    most recent ``MAX_EVENTS - 10`` so the summary still sees how the thread
-    ended.  Returns ``(selected, omitted_count)``.
+    most recent ``max_events - 10`` so the summary still sees how the thread
+    ended.  When ``max_events`` is 10 or less, the first ``max_events`` events
+    are kept.  Returns ``(selected, omitted_count)``.
     """
     selected = list(rows)
     if mode == "thread_summary":
         selected.sort(key=lambda e: (str(_field(e, "timestamp") or ""), _event_id(e)))
 
     total = len(selected)
-    if total <= MAX_EVENTS:
+    if total <= max_events:
         return selected, 0
 
-    head = 10
-    tail = MAX_EVENTS - head
-    return selected[:head] + selected[-tail:], total - MAX_EVENTS
+    head = min(_HEAD_EVENTS, max_events)
+    tail = max_events - head
+    kept = selected[:head]
+    if tail:
+        kept += selected[-tail:]
+    return kept, total - max_events
 
 
-def prepare_events(events: Iterable[Mapping], mode: str) -> PreparedContext:
+def prepare_events(
+    events: Iterable[Mapping],
+    mode: str,
+    max_events: int = MAX_EVENTS,
+    max_message_chars: int = MAX_MESSAGE_CHARS,
+) -> PreparedContext:
     """Render the evidence events into a bounded prompt section."""
     rows = list(events)
     total = len(rows)
-    selected, omitted = _select_events(rows, mode)
+    selected, omitted = _select_events(rows, mode, max_events)
 
     parts: list[str] = []
     messages_truncated = 0
@@ -103,7 +120,7 @@ def prepare_events(events: Iterable[Mapping], mode: str) -> PreparedContext:
         raw_message = _field(event, "message")
         raw_text = "" if raw_message is None else str(raw_message)
         chars_total += len(raw_text)
-        clipped, was_truncated = clip_message(raw_text)
+        clipped, was_truncated = clip_message(raw_text, max_message_chars)
         if was_truncated:
             messages_truncated += 1
         chars_included += len(clipped)
@@ -120,14 +137,21 @@ def prepare_events(events: Iterable[Mapping], mode: str) -> PreparedContext:
 
     notes: list[str] = []
     if omitted:
+        if max_events <= _HEAD_EVENTS:
+            kept_rule = f"the first {max_events} were kept"
+        else:
+            kept_rule = (
+                f"the first {_HEAD_EVENTS} and the {max_events - _HEAD_EVENTS} "
+                "most recent were kept"
+            )
         notes.append(
-            f"Showing {len(selected)} of {total} evidence events ({omitted} omitted; "
-            f"the first 10 and the {MAX_EVENTS - 10} most recent were kept)."
+            f"Showing {len(selected)} of {total} evidence events "
+            f"({omitted} omitted; {kept_rule})."
         )
     if messages_truncated:
         notes.append(
             f"{messages_truncated} event message(s) were truncated to "
-            f"{MAX_MESSAGE_CHARS} characters; each truncated message ends with "
+            f"{max_message_chars} characters; each truncated message ends with "
             f"\"{_TRUNCATION_SUFFIX.strip()}\"."
         )
     note = ""

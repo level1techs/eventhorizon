@@ -169,19 +169,23 @@ Every service writes JSON logs capped at 5 files of 10 MB.
 | `WELC_LLM_ENABLED` | `false` | Enables `POST /api/v1/analyze`. `/api/v1/llm/test` works regardless. |
 | `WELC_LLM_TIMEOUT` | `120` | Timeout in seconds for one analysis request. Reasoning models often spend 20–60 s thinking before emitting content; the old 60 s default cut off larger thread analyses. |
 | `WELC_LLM_MAX_TOKENS` | `8000` | Output-token budget for each analysis request. Reasoning models charge thinking tokens against it, so an undersized budget either produces an empty completion or truncates the JSON mid-object. The collector retries once with double the value (capped at 16000) and returns a structured 502 (`llm_empty_response` or `llm_truncated_response`) if the response is still unusable. Raise it for verbose reasoning models or large batches. |
+| `WELC_LLM_MAX_EVENTS` | `50` | Maximum evidence events in one analysis prompt. A larger set keeps the first 10 (the anchor) and the most recent events; the prompt states how many were omitted. Lower it for a small-context model; must be at least 1. See `docs/LOCAL-LLM.md`. |
+| `WELC_LLM_MAX_MESSAGE_CHARS` | `4000` | Maximum characters kept from each event message. Longer messages are cut and marked `… [truncated]`; the prompt states how many were truncated. Must be at least 1. |
+| `WELC_LLM_MAX_PROMPT_CHARS` | `400000` | Safety limit for the assembled prompt. A longer prompt is not sent; the endpoint answers `413 llm_prompt_too_large` with `prompt_chars` and `max_prompt_chars`. Lower it to fail fast on a small-context endpoint, or raise it only for a model that can accept the request. Must be at least 1. |
 
 The evidence block is bounded so an analysis cannot grow without limit:
 
-- At most **50 events** per request. A larger set keeps its first 10 events (the anchor) and its 40 most recent, after sorting a `thread_summary` chain by time; the prompt states how many were omitted.
-- Each event message is truncated to **4000 characters**, marked `… [truncated]` in the prompt, with a note stating how many messages were cut.
+- At most `WELC_LLM_MAX_EVENTS` events per request (default **50**). A larger set keeps its first 10 events (the anchor) and the most recent ones, after sorting a `thread_summary` chain by time; the prompt states how many were omitted. With a cap of 10 or less, the first N are kept.
+- Each event message is truncated to `WELC_LLM_MAX_MESSAGE_CHARS` characters (default **4000**), marked `… [truncated]` in the prompt, with a note stating how many messages were cut.
 - `explain` asks for one finding per event; `pattern` groups the set into at most 8 findings; `thread_summary` groups the chain into at most 5 findings. Grouping keeps the completion inside the output budget.
-- If the assembled prompt still exceeds the collector's safety limit of 400,000 characters, or the model rejects it as too large for its context window, the endpoint returns `413 llm_prompt_too_large` instead of a generic 500/502.
+- If the assembled prompt exceeds `WELC_LLM_MAX_PROMPT_CHARS` (default **400,000**), or the model rejects it as too large for its context window, the endpoint returns `413 llm_prompt_too_large` instead of a generic 500/502.
 - `thread_summary` writes its result back to the finding it was run on (`ai_analysis`), even when every model finding is a duplicate and no new finding row is created.
 
 **What leaves the host.** Analysis sends the selected events to
 `WELC_LLM_ENDPOINT`: for each event its collector row id, level, host,
-channel, source type, provider, event ID, timestamp and message (up to 4000
-characters, with the collector's own secrets redacted). Messages routinely
+channel, source type, provider, event ID, timestamp and message (up to
+`WELC_LLM_MAX_MESSAGE_CHARS`, with the collector's own secrets redacted).
+Messages routinely
 contain command lines,
 PowerShell script blocks (which can include credentials), user names and IP
 addresses. If event data must stay on your network, point the endpoint at a

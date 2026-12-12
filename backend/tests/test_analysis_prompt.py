@@ -73,6 +73,39 @@ class PrepareEventsTests(unittest.TestCase):
         self.assertIn("truncated to", prepared.note)
         self.assertIn("[truncated]", prepared.events_text)
 
+    def test_event_cap_is_configurable(self):
+        rows = [event(i) for i in range(1, 21)]
+        prepared = prepare_events(rows, "thread_summary", max_events=12)
+        self.assertEqual(prepared.events_total, 20)
+        self.assertEqual(prepared.events_included, 12)
+        self.assertIn("8 omitted", prepared.note)
+        self.assertIn("the first 10 and the 2 most recent were kept", prepared.note)
+        included_ids = [
+            int(line.split(":", 1)[0].split()[-1])
+            for line in prepared.events_text.split("\n\n")
+        ]
+        self.assertEqual(included_ids[:10], list(range(1, 11)))
+        self.assertEqual(included_ids[-1], 20)
+
+    def test_event_cap_below_the_anchor_window_keeps_the_first_events(self):
+        rows = [event(i) for i in range(1, 11)]
+        prepared = prepare_events(rows, "thread_summary", max_events=4)
+        self.assertEqual(prepared.events_included, 4)
+        self.assertIn("the first 4 were kept", prepared.note)
+        included_ids = [
+            int(line.split(":", 1)[0].split()[-1])
+            for line in prepared.events_text.split("\n\n")
+        ]
+        self.assertEqual(included_ids, [1, 2, 3, 4])
+
+    def test_message_cap_is_configurable(self):
+        rows = [event(1, "y" * 100)]
+        prepared = prepare_events(rows, "explain", max_message_chars=10)
+        self.assertEqual(prepared.messages_truncated, 1)
+        self.assertIn("truncated to 10 characters", prepared.note)
+        self.assertLessEqual(prepared.chars_included, 10 + len(" … [truncated]"))
+        self.assertIn("Message: " + "y" * 10 + " … [truncated]", prepared.events_text)
+
     def test_prompt_stays_bounded_for_maximum_events(self):
         rows = [event(i, "z" * 19_574) for i in range(1, 121)]
         prepared = prepare_events(rows, "thread_summary")

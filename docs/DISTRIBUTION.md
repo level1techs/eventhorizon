@@ -145,10 +145,33 @@ The publish workflow authenticates with the repository's `GITHUB_TOKEN`
 repository. The `org.opencontainers.image.source` label links each package to
 the repository.
 
-## Pinned digests
+## Pin by digest
 
-A tag can be moved; a digest cannot. For an auditable deployment, resolve a
-release to its digest and pin it:
+A tag can move; a digest cannot. `latest` follows every non-prerelease, `0.1`
+moves with every patch in that series, and even `0.1.13` can be deleted and
+re-pushed. A digest names one immutable manifest, so pin all three first-party
+images:
+
+```yaml
+services:
+  eventhorizon:
+    image: ghcr.io/level1techs/eventhorizon@sha256:<collector-digest>
+  tcp-bridge:
+    image: ghcr.io/level1techs/eventhorizon-bridge@sha256:<bridge-digest>
+  openwec:
+    image: ghcr.io/level1techs/eventhorizon-openwec@sha256:<openwec-digest>
+```
+
+The repository carries `docker-compose.release.pinned.yml`: a copy of
+`docker-compose.release.yml` with the three images pinned to the digests of the
+current release. It is regenerated per release; do not edit it in place between
+releases. The `v0.1.13` digests are recorded in `docs/VERSIONS.md`.
+
+```bash
+docker compose -f docker-compose.release.pinned.yml up -d --wait
+```
+
+To resolve a digest for a tag:
 
 ```bash
 docker buildx imagetools inspect ghcr.io/level1techs/eventhorizon:0.1.13
@@ -157,7 +180,8 @@ docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/level1techs/eve
 ```
 
 `EVENTHORIZON_VERSION` is substituted into a tag position, so it cannot hold a
-digest. Pin with a small override file instead, which replaces each image:
+digest. If you keep using `docker-compose.release.yml`, pin with a small
+override file instead, which replaces each image:
 
 ```yaml
 # docker-compose.digests.yml

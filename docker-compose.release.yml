@@ -92,6 +92,11 @@ services:
       - WELC_LLM_ENABLED=${WELC_LLM_ENABLED:-false}
       - WELC_LLM_TIMEOUT=${WELC_LLM_TIMEOUT:-120}
       - WELC_LLM_MAX_TOKENS=${WELC_LLM_MAX_TOKENS:-8000}
+      # Prompt-size caps for small-context models.  Defaults match the
+      # collector's built-in bounds; lower them for a small GPU.
+      - WELC_LLM_MAX_EVENTS=${WELC_LLM_MAX_EVENTS:-50}
+      - WELC_LLM_MAX_MESSAGE_CHARS=${WELC_LLM_MAX_MESSAGE_CHARS:-4000}
+      - WELC_LLM_MAX_PROMPT_CHARS=${WELC_LLM_MAX_PROMPT_CHARS:-400000}
     networks:
       - backend
     restart: unless-stopped

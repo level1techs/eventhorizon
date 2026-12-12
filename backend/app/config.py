@@ -10,6 +10,7 @@ import logging
 import os
 import secrets
 
+from pydantic import Field
 from pydantic_settings import BaseSettings
 
 logger = logging.getLogger(__name__)
@@ -37,6 +38,12 @@ class Settings(BaseSettings):
     # the budget is exhausted, and returns a structured error if the response
     # is still empty or truncated.
     llm_max_tokens: int = 8000
+    # Prompt-size caps for analysis.  The defaults keep a 50-event thread well
+    # inside a large-context model; a small-GPU installation lowers them to
+    # match the served context window.  Values are validated at startup.
+    llm_max_events: int = Field(default=50, ge=1)
+    llm_max_message_chars: int = Field(default=4000, ge=1)
+    llm_max_prompt_chars: int = Field(default=400_000, ge=1)
 
     # --- Retention ----------------------------------------------------------
     info_retention_days: int = 14

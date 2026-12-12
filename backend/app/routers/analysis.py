@@ -9,7 +9,6 @@ from fastapi.responses import JSONResponse
 
 from app import history
 from app.analysis_prompt import (
-    MAX_PROMPT_CHARS,
     MODES,
     build_prompt,
     prepare_events,
@@ -284,12 +283,18 @@ async def _analyze(db, body, actor: Actor):
     # produce an unbounded prompt that times out or overruns the model
     # context.
     source_label = _source_label(e["source_type"] for e in events)
-    prepared = prepare_events(events, mode)
+    prompt_cap = max(1, int(settings.llm_max_prompt_chars))
+    prepared = prepare_events(
+        events,
+        mode,
+        max_events=max(1, int(settings.llm_max_events)),
+        max_message_chars=max(1, int(settings.llm_max_message_chars)),
+    )
     # Events stored before redaction existed may still hold the
     # collector's own tokens; never send them to the model endpoint.
     prompt, _ = redact_text(build_prompt(source_label, prepared, mode), secrets_to_redact())
 
-    if len(prompt) > MAX_PROMPT_CHARS:
+    if len(prompt) > prompt_cap:
         logger.warning(
             "Analysis prompt too large: %s chars (mode=%s, events=%s)",
             len(prompt),
@@ -302,7 +307,7 @@ async def _analyze(db, body, actor: Actor):
             "limit. Reduce the number of evidence events or message length.",
             "llm_prompt_too_large",
             prompt_chars=len(prompt),
-            max_prompt_chars=MAX_PROMPT_CHARS,
+            max_prompt_chars=prompt_cap,
         )
 
     budget = max(1, int(settings.llm_max_tokens))
