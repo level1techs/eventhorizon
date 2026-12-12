@@ -204,7 +204,7 @@ working name.
 ## Project layout
 
 ```text
-windows-event-collector/
+eventhorizon/
 |-- backend/              FastAPI app, static UI bundle, requirements
 |-- frontend/             Vue 3 source (Vite)
 |-- openwec/              OpenWEC wrapper image, config and the TCP bridge

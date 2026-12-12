@@ -310,12 +310,24 @@ collector generates a new CA and every endpoint has to re-enrol.
 
 ## Migrating a legacy deployment
 
-`docker-compose.yml` from a checkout uses project `windows-event-collector`,
-so its volumes are named `windows-event-collector_eventhorizon_data`,
+The compose project is `eventhorizon` from 0.1.14; earlier releases used
+`windows-event-collector`. A deployment those releases created keeps its data
+under the old prefix - `windows-event-collector_eventhorizon_data`,
 `windows-event-collector_openwec_db` and
-`windows-event-collector_bridge_quarantine`; certificates are a host directory
-(`${WELC_CERT_DIR_HOST:-./certs}`), not a volume. The release compose uses the
-volume names in the table above. Copy the data before the first start:
+`windows-event-collector_bridge_quarantine` - and its certificates in a host
+directory (`${WELC_CERT_DIR_HOST:-./certs}`), not a volume. Nothing is renamed
+automatically: a new project name starts a new, empty set of volumes, so the
+collector would create a new database and a new CA and the existing events
+would look lost.
+
+Either keep addressing the old project - `docker compose -p
+windows-event-collector ...`, or `COMPOSE_PROJECT_NAME=windows-event-collector`
+in `.env`; the compose file's `name:` does not override either - or copy the
+data to the names the release compose uses (the table above) before the first
+start. Copying is also the path from a checkout deployment to the release
+compose; from a checkout created by 0.1.14 or later only the event data volume
+differs (`eventhorizon_eventhorizon_data` against `eventhorizon_data`), because
+the OpenWEC and quarantine names already match:
 
 ```bash
 image=ghcr.io/level1techs/eventhorizon:0.1.14

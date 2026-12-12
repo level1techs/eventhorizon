@@ -94,7 +94,7 @@ class ProjectTest(unittest.TestCase):
 
     def test_the_project_name_is_fixed(self):
         # Volumes no longer depend on the checkout directory's name.
-        self.assertEqual(self.compose["name"], "windows-event-collector")
+        self.assertEqual(self.compose["name"], "eventhorizon")
 
     def test_no_fixed_container_names(self):
         for name, service in self.services.items():

@@ -2,7 +2,7 @@
 #
 # Project name
 # ------------
-# `name:` fixes the project to windows-event-collector, so the named volumes
+# `name:` fixes the project to eventhorizon, so the named volumes
 # (events, OpenWEC bookmarks, bridge quarantine) keep their names whatever the
 # checkout directory is called.  A deployment started by an earlier release
 # from a directory with another name used that name instead: set
@@ -39,7 +39,7 @@ x-logging: &default-logging
     max-size: "10m"
     max-file: "5"
 
-name: windows-event-collector
+name: eventhorizon
 
 services:
   eventhorizon:

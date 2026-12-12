@@ -5,7 +5,7 @@ Run in the application image:
     docker run --rm \
       -v "$PWD/backend:/app" \
       --entrypoint python3 \
-      windows-event-collector-eventhorizon -m unittest discover -s /app/tests -v
+      eventhorizon-eventhorizon -m unittest discover -s /app/tests -v
 """
 import asyncio
 import json

@@ -18,8 +18,8 @@ class ComposeDocsTest(unittest.TestCase):
         self.assertEqual(sorted(name for name in names if f"`{name}`" not in self.docs), [])
 
     def test_the_upgrade_runbook_stops_the_stack_before_starting_it(self):
-        down = self.docs.index("docker compose -p windows-event-collector down")
-        up = self.docs.index("docker compose -p windows-event-collector up -d --build")
+        down = self.docs.index("docker compose -p eventhorizon down")
+        up = self.docs.index("docker compose -p eventhorizon up -d --build")
         self.assertLess(down, up)
         self.assertIn("export WELC_CERT_DIR_HOST=/", self.docs)  # an absolute path
 

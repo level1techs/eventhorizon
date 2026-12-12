@@ -155,7 +155,7 @@ collector.
 | `WELC_WEF_BIND_ADDRESS` | empty | Host address port 5986 (native WEF, OpenWEC) is published on. Empty means every interface. |
 | `WELC_OPENWEC_MEM_LIMIT` | `1g` | Memory limit of the `openwec` container. While the collector is down OpenWEC keeps unacknowledged batches in memory; past the limit it is restarted and clients send those batches again. |
 | `WELC_BRIDGE_MEM_LIMIT` | `512m` | Memory limit of the `tcp-bridge` container. |
-| `COMPOSE_PROJECT_NAME` | `windows-event-collector` | The compose file names the project, so volumes keep their names whatever the checkout directory is called. Set this only to keep the volumes of a deployment that an earlier release started from a directory with another name. A `-p` option overrides it, so the commands in "Upgrading and rolling back" must then name that project too. |
+| `COMPOSE_PROJECT_NAME` | `eventhorizon` | The compose file names the project, so volumes keep their names whatever the checkout directory is called. Set this only to keep the volumes of a deployment that an earlier release started from a directory with another name, or under the project name used before 0.1.14 (`docs/DISTRIBUTION.md`, "Migrating a legacy deployment"). A `-p` option overrides it, so the commands in "Upgrading and rolling back" must then name that project too. |
 
 Every service writes JSON logs capped at 5 files of 10 MB.
 
@@ -768,9 +768,9 @@ where the heads are recorded.
   never a file copy of its `.db` alone:
 
   ```bash
-  docker compose -p windows-event-collector exec eventhorizon python -c \
+  docker compose -p eventhorizon exec eventhorizon python -c \
     'import sqlite3; sqlite3.connect("/data/events.db").execute("VACUUM INTO ?", ("/data/copy.db",))'
-  docker compose -p windows-event-collector cp eventhorizon:/data/copy.db ./copy.db
+  docker compose -p eventhorizon cp eventhorizon:/data/copy.db ./copy.db
   python3 history_verify.py copy.db --anchors-file saved-history-head-lines.log
   ```
 
@@ -788,7 +788,7 @@ where the heads are recorded.
   anchor on the chain, 1 a break, 2 an anchor not on the chain or beyond the
   head, 3 refused or unreadable (including rows in a format this release does
   not know). Inside the container, against the running database:
-  `docker compose -p windows-event-collector exec eventhorizon python -m
+  `docker compose -p eventhorizon exec eventhorizon python -m
   app.history_verify /data/events.db --live`.
 
 Rows of a format a later release writes are reported `unverified`, never as
@@ -1145,7 +1145,7 @@ Back them up before an upgrade, with the stack stopped. The commands use the
 collector image compose built (`<project>-eventhorizon`), which has `tar`:
 
 ```bash
-P=windows-event-collector
+P=eventhorizon
 docker compose -p "$P" down
 for v in eventhorizon_data openwec_db bridge_quarantine; do
   docker run --rm -v "${P}_${v}:/v:ro" -v "$PWD:/backup" \
@@ -1164,8 +1164,8 @@ and the certificate directory explicitly:
 cd /path/to/checkout
 git pull                                    # or check out the release to roll back to
 export WELC_CERT_DIR_HOST=/absolute/path/to/certs    # or set it in .env
-docker compose -p windows-event-collector down
-docker compose -p windows-event-collector up -d --build
+docker compose -p eventhorizon down
+docker compose -p eventhorizon up -d --build
 ```
 
 * `down` first: compose stops OpenWEC before the bridge, so OpenWEC closes its
@@ -1179,7 +1179,7 @@ docker compose -p windows-event-collector up -d --build
   would create a new CA that no enrolled Windows client trusts.
 * A deployment an earlier release started from a directory with another name
   keeps its volumes under that name: pass that name as `-p` (and as `P` in the
-  backup commands) instead of `windows-event-collector`. Setting
+  backup commands) instead of `eventhorizon`. Setting
   `COMPOSE_PROJECT_NAME=<that name>` in `.env` covers commands without `-p`;
   an explicit `-p` overrides it.
 

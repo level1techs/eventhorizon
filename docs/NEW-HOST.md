@@ -222,6 +222,15 @@ trusting the collector. The data volume carries events, findings, settings and
 the generated admin token. Database migrations are one-way: if a newer release
 migrated the schema, rolling back means restoring the pre-upgrade data backup.
 
+### The 0.1.14 project-name change
+
+The compose project is `eventhorizon` from 0.1.14; earlier releases used a
+different name. A deployment created by an earlier release keeps its volumes
+under that old project prefix, and a new project name starts empty volumes: the
+collector would come up with a new database and a new CA. Keep addressing the
+old project (`-p`, or `COMPOSE_PROJECT_NAME` in `.env`) or copy the data first.
+`docs/DISTRIBUTION.md`, "Migrating a legacy deployment", has the commands.
+
 ### The legacy `/data/ingest_token` breaking change
 
 Earlier releases read an ingest token from `/data/ingest_token`. Current

@@ -7,7 +7,7 @@ Run in the application image (the CA lives at /certs):
       -v "$PWD/certs:/certs:ro" \
       -e WELC_CERT_DIR=/certs \
       --entrypoint python3 \
-      windows-event-collector-eventhorizon -m unittest discover -s /tests -v
+      eventhorizon-eventhorizon -m unittest discover -s /tests -v
 """
 import base64
 import unittest
