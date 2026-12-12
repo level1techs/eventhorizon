@@ -292,9 +292,11 @@ grep -o '<title>[^<]*</title>' /tmp/eh-index.html
 ```
 
 ```
-http=200 bytes=962
+http=200
 <title>Level1Techs Event Horizon</title>
 ```
+
+The byte count varies with the UI bundle, so only the status and title matter.
 
 Loading the pages in a browser is the real check. Every path, including a
 nonexistent one, returns the same SPA shell with HTTP 200, so a 200 proves the
