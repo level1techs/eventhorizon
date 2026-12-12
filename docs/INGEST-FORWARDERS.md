@@ -442,6 +442,12 @@ machine must also present a client certificate signed by the collector CA.
 Without one the handshake ends with `NoCertificatesPresented` and OpenWEC
 never receives an event.
 
+The reverse also holds: a bare `openssl s_client` or `curl` probe against
+`:5986` presents no client certificate, so OpenWEC logs warnings such as
+`NoCertificatesPresented` and drops the connection. That is expected mutual-TLS
+behaviour, not a fault. To verify the listener properly, present a client
+certificate issued from the collector CA (Windows Helper → Native WEF).
+
 #### Collector address in EndTo/NotifyTo
 
 OpenWEC puts the collector `hostname` verbatim into the subscription's
@@ -465,9 +471,9 @@ EventDelivery failed, error code 995
 
 while `wecutil gr <subscription>` still shows successful enumeration. Set
 `WELC_WEF_HOSTNAME` to an address the endpoints can resolve and recreate the
-collector (`docker compose up -d`): it publishes the new host, and the
+collector (`docker compose -f docker-compose.release.yml up -d`): it publishes the new host, and the
 `openwec` container restarts openwecd on it within about a minute. Confirm
-the value with `docker compose exec openwec cat /tmp/openwec.conf.toml`; the
+the value with `docker compose -f docker-compose.release.yml exec openwec cat /tmp/openwec.conf.toml`; the
 client re-reads the subscription on its next refresh (60 seconds).
 
 #### 1. Issue a per-machine client certificate
@@ -760,8 +766,9 @@ sections hold only the failure described at the top of this document.
 | No `EventHorizon-PowerShellForward` task after setup | Registration failed, or the task was removed. | `schtasks.exe /query /tn EventHorizon-PowerShellForward /fo LIST` shows the task when present; rerun the helper script to recreate it. |
 | The shipper runs twice / duplicate events after upgrading | The old `EventHorizon-Forward` task survived beside the new one. | The helper deletes the legacy name on upgrade. If it still exists, run `schtasks.exe /delete /tn EventHorizon-Forward /f`. |
 | OpenWEC logs `NoCertificatesPresented` and no WEF events arrive | The Windows machine has no client certificate, or WinRM is not presenting it. OpenWEC's TLS collector is mutual TLS. | Issue a certificate in Windows Helper → Native WEF, save it as `wef-client.pfx` / `wef-client.password` next to the setup script, rerun the script, then confirm `Get-Service WinRM` and `Get-Service Wecsvc` are Running and the certificate is in the machine store with a private key, issued by the CA named in the SubscriptionManager entry's `IssuerCA` (`Get-ChildItem Cert:\LocalMachine\My`). |
+| `NoCertificatesPresented` after a bare `openssl s_client` or `curl` probe of `:5986` | The probe presents no client certificate. The OpenWEC listener is mutual TLS, so it drops the connection. | Expected behaviour, not a fault: the probe only proves the server certificate and CA chain. To test the WEF path, present a client certificate issued from the collector CA (Windows Helper → Native WEF). |
 | `No WEF client certificate found` in the setup script | The `.pfx` is not in the script's folder, `-WefClientPfx` was not supplied, and no installed certificate chains to the collector CA. | Download the certificate from Windows Helper → WEF; rename the download to `wef-client.pfx` and put it next to the script with `wef-client.password`, or pass `-WefClientPfx`. |
 | Certificate imported but authentication still fails / key access errors | `Wecsvc` runs as NETWORK SERVICE and cannot read the private key. | Rerun the generated script; it grants NETWORK SERVICE read access by SID (`*S-1-5-20:R`) with `icacls` on the key file computed from the certificate, and reads the ACL back. Check `Get-ChildItem Cert:\LocalMachine\My` shows `HasPrivateKey` for the WEF certificate. |
 | Security events never arrive (bookmark pinned at RecordId 1) while System/Application do | WEF reads event logs as `NETWORK SERVICE`; without membership in `Event Log Readers` the Security log cannot be opened. The subscription itself is healthy, so enumeration succeeds. | Rerun the generated WEF setup script: it adds `NETWORK SERVICE` to `Event Log Readers` and reads the group back before `wecutil qc`. Confirm with `net localgroup "Event Log Readers"`. |
-| `EventDelivery failed, error code 995` while `wecutil gr` shows successful enumeration | The subscription's `EndTo`/`NotifyTo` URL carries a collector address the Windows machine cannot resolve. Enumeration uses the address in the machine's `SubscriptionManager` policy; delivery uses the URL OpenWEC rendered from the WEF host. | Set `WELC_WEF_HOSTNAME` (or `WELC_PUBLIC_URL`) to a client-reachable IP or FQDN and recreate the collector (`docker compose up -d`); in `auto` mode it adds the host to the server certificate SANs, and OpenWEC restarts on it within about a minute. Confirm with `docker compose exec openwec cat /tmp/openwec.conf.toml`, then run a newly generated WEF setup script on the machine and delete the `SubscriptionManager` entry that names the other address. |
+| `EventDelivery failed, error code 995` while `wecutil gr` shows successful enumeration | The subscription's `EndTo`/`NotifyTo` URL carries a collector address the Windows machine cannot resolve. Enumeration uses the address in the machine's `SubscriptionManager` policy; delivery uses the URL OpenWEC rendered from the WEF host. | Set `WELC_WEF_HOSTNAME` (or `WELC_PUBLIC_URL`) to a client-reachable IP or FQDN and recreate the collector (`docker compose -f docker-compose.release.yml up -d`); in `auto` mode it adds the host to the server certificate SANs, and OpenWEC restarts on it within about a minute. Confirm with `docker compose -f docker-compose.release.yml exec openwec cat /tmp/openwec.conf.toml`, then run a newly generated WEF setup script on the machine and delete the `SubscriptionManager` entry that names the other address. |
 | Events arrive for other collectors but not this one after a CA change | The machine's client certificate was signed by the old CA, or `IssuerCA` names the old fingerprint. | Reissue the client certificate after rotating the CA, generate a new setup script (it carries the CA fingerprints) and run it; it trusts the new CA. |

@@ -187,7 +187,7 @@ If the model runs as its own compose project instead, declare the collector's
 network as external and start the collector first so the network exists:
 
 ```yaml
-# a separate project, started with its own docker compose up -d
+# a separate project, started with its own docker compose -f <file> up -d
 services:
   llm:
     # ... the service definition above ...

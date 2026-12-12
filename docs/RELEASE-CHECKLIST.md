@@ -32,6 +32,11 @@ Items to close before Event Horizon is published for other operators.
       `VERSION` build argument of `Dockerfile` and `openwec/Dockerfile.bridge`.
       The publish workflow derives the image tag from the git tag, so the two
       must agree.
+- [ ] Pair every pushed tag with a GitHub Release entry, so the release notes
+      and the announcement post have a stable page to link to. Tagging alone
+      leaves the repository's Releases page empty. Do this by hand in the
+      GitHub UI (Releases, "Draft a new release"); the publish workflow does
+      not create release objects.
 - [x] Record the first-party image names and tag policy in `docs/VERSIONS.md`.
 - [x] Commit the release documentation (`docs/BENIGN-RULES.md`,
       `docs/RELEASE-CHECKLIST.md`, `docs/SENSOR-CONTRACT.md`,

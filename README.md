@@ -54,6 +54,26 @@ from the web UI's Windows Helper or Linux Helper page:
 | Laptop script, run when you start it | Windows | `POST /api/v1/events/ingest` |
 | Linux shipper, from journald | Linux | `POST /api/v1/events/ingest` |
 
+## Prerequisites
+
+Docker Engine 25 or later and Docker Compose 2.26 or later, on x86_64. A
+minimal Ubuntu 24.04 host has neither:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y docker.io docker-compose-v2 curl
+sudo systemctl enable --now docker
+sudo usermod -aG docker "$USER"   # then log out/in (or `newgrp docker`)
+```
+
+The `docker compose` subcommand comes from the `docker-compose-v2` package;
+after `apt-get update` on Ubuntu 24.04 that package is 2.40.x, above the floor.
+The Compose floor exists because `docker-compose.release.yml` mounts
+certificate volume subpaths; on an older Compose use
+`docker-compose.release.nosubpath.yml` (`docs/DISTRIBUTION.md`, "Certificate
+volume fallback"). Engine 25 is needed for the collector healthcheck's
+`--start-interval`.
+
 ## Run from published images
 
 Prebuilt images are published to GitHub Container Registry, so a deployment
@@ -82,11 +102,12 @@ docker run -d --name eventhorizon -p 8000:8000 \
   ghcr.io/level1techs/eventhorizon:latest
 ```
 
-Sign in with the admin token. It is generated on first start and stored in the
-`eventhorizon_data` volume at `/data/admin_token`:
+Sign in with the admin token. If `WELC_ADMIN_TOKEN` is set in `.env`, that is
+the token. Otherwise the collector generates one on first start and writes it
+to `/data/admin_token` in the `eventhorizon_data` volume, mode 0600:
 
 ```bash
-docker compose -f docker-compose.release.yml exec eventhorizon cat /data/admin_token
+docker compose -f docker-compose.release.yml exec -T eventhorizon cat /data/admin_token
 # single container:
 docker exec eventhorizon cat /data/admin_token
 ```
@@ -107,18 +128,18 @@ cp .env.example .env
 #   WELC_ADMIN_TOKEN=<random token>
 # or WELC_ADMIN_USER=admin and WELC_ADMIN_PASSWORD=<random password>
 
-docker compose up -d --build
+docker compose -f docker-compose.yml up -d --build
 ```
 
 Open `http://<host>:8000` (`https://<host>:8000` if `WELC_WEB_TLS=true`) and
 sign in with the admin token. A generated token is in `/data/admin_token`:
-`docker compose exec eventhorizon cat /data/admin_token`.
+`docker compose -f docker-compose.yml exec -T eventhorizon cat /data/admin_token`.
 
 On first start with `WELC_TLS_MODE=auto`, the collector creates a CA and a
 server certificate in `${WELC_CERT_DIR_HOST:-./certs}`. Check the stack with:
 
 ```bash
-docker compose ps
+docker compose -f docker-compose.yml ps
 curl -s http://<host>:8000/api/v1/health
 ```
 

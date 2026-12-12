@@ -12,8 +12,8 @@ Compose sets `WELC_DATABASE_URL`, `WELC_STORAGE_DIR` and `WELC_CERT_DIR` for
 the collector itself, so those three have no effect in `.env`.
 
 Containers keep the environment they were created with. After changing
-`.env`, run `docker compose up -d`: it recreates every service whose settings
-changed. `docker compose restart` does not apply the change.
+`.env`, run `docker compose -f docker-compose.release.yml up -d`: it recreates every service whose settings
+changed. `docker compose -f docker-compose.release.yml restart` does not apply the change.
 
 ---
 
@@ -61,7 +61,7 @@ The Linux helper is distro-aware: Debian/Ubuntu hosts get journald + snoopy + th
 
 Of the Windows forwarders, native WEF is the evidence-grade path. The built-in PowerShell forwarder needs no extra software but remains lossy: every five minutes it reads at most the newest 500 events per channel, so a busier channel loses the older ones. See `docs/INGEST-FORWARDERS.md`.
 
-**Upgrading hosts onboarded by earlier helper scripts:** earlier Windows setup scripts and their scheduled forwarder carried the ingest token in their text, which Windows PowerShell writes to the PowerShell/Operational log, and the forwarders shipped those log entries to the collector; the Linux verification passed the token on command lines, which snoopy logs. First run the new scripts on every host (the Windows script also removes the old forwarder and its files from `%ProgramData%\EventHorizon`). Then rotate the ingest token: set a new `WELC_INGEST_TOKEN`, apply it with `docker compose up -d` (which recreates the collector and the bridge, since both take the token), and give each host the new token: a new `ingest.token` for the Windows and laptop scripts (run them again with it), a newly downloaded script for Linux. Native WEF hosts need nothing. Copies of the old token can remain in endpoint logs and in events already stored; rotating is what makes them useless.
+**Upgrading hosts onboarded by earlier helper scripts:** earlier Windows setup scripts and their scheduled forwarder carried the ingest token in their text, which Windows PowerShell writes to the PowerShell/Operational log, and the forwarders shipped those log entries to the collector; the Linux verification passed the token on command lines, which snoopy logs. First run the new scripts on every host (the Windows script also removes the old forwarder and its files from `%ProgramData%\EventHorizon`). Then rotate the ingest token: set a new `WELC_INGEST_TOKEN`, apply it with `docker compose -f docker-compose.release.yml up -d` (which recreates the collector and the bridge, since both take the token), and give each host the new token: a new `ingest.token` for the Windows and laptop scripts (run them again with it), a newly downloaded script for Linux. Native WEF hosts need nothing. Copies of the old token can remain in endpoint logs and in events already stored; rotating is what makes them useless.
 
 ### Authentication
 
@@ -80,7 +80,7 @@ first start and stores it in `<WELC_STORAGE_DIR>/admin_token`
 never logged. Read it and paste it into the web UI's sign-in prompt:
 
 ```bash
-docker compose exec eventhorizon cat /data/admin_token
+docker compose -f docker-compose.release.yml exec -T eventhorizon cat /data/admin_token
 ```
 
 To rotate it, delete the file and restart. If the file cannot be written, the
@@ -115,14 +115,14 @@ unset, the collector refuses to start and its log says why. Either copy the
 token into `.env`:
 
 ```bash
-docker compose run --rm --no-deps --entrypoint cat eventhorizon /data/ingest_token
+docker compose -f docker-compose.release.yml run --rm --no-deps --entrypoint cat eventhorizon /data/ingest_token
 # then add WELC_INGEST_TOKEN=<that value> to .env
 ```
 
 or delete the file to run with unauthenticated ingest:
 
 ```bash
-docker compose run --rm --no-deps --entrypoint rm eventhorizon /data/ingest_token
+docker compose -f docker-compose.release.yml run --rm --no-deps --entrypoint rm eventhorizon /data/ingest_token
 ```
 
 then start the stack again. With `WELC_INGEST_TOKEN` set, a leftover file is
@@ -718,7 +718,7 @@ on a system that whoever can write the database cannot change. Two routes:
   host: it is a transport, not a record. Ship it off the host, for example
   with a `docker-compose.override.yml` that sends the collector's log to a
   remote syslog server (a different log driver replaces the default
-  `json-file` settings; `docker compose logs` keeps working through Docker's
+  `json-file` settings; `docker compose -f docker-compose.release.yml logs` keeps working through Docker's
   local cache):
 
   ```yaml
@@ -768,9 +768,9 @@ where the heads are recorded.
   never a file copy of its `.db` alone:
 
   ```bash
-  docker compose -p eventhorizon exec eventhorizon python -c \
+  docker compose -f docker-compose.release.yml -p eventhorizon exec eventhorizon python -c \
     'import sqlite3; sqlite3.connect("/data/events.db").execute("VACUUM INTO ?", ("/data/copy.db",))'
-  docker compose -p eventhorizon cp eventhorizon:/data/copy.db ./copy.db
+  docker compose -f docker-compose.release.yml -p eventhorizon cp eventhorizon:/data/copy.db ./copy.db
   python3 history_verify.py copy.db --anchors-file saved-history-head-lines.log
   ```
 
@@ -788,7 +788,7 @@ where the heads are recorded.
   anchor on the chain, 1 a break, 2 an anchor not on the chain or beyond the
   head, 3 refused or unreadable (including rows in a format this release does
   not know). Inside the container, against the running database:
-  `docker compose -p eventhorizon exec eventhorizon python -m
+  `docker compose -f docker-compose.release.yml -p eventhorizon exec eventhorizon python -m
   app.history_verify /data/events.db --live`.
 
 Rows of a format a later release writes are reported `unverified`, never as
@@ -800,11 +800,14 @@ newer release's verify checks them.
 
 ## First run
 
-Requirements: Docker Engine 25 or later and Docker Compose 2.24 or later. The
-image healthcheck uses `--start-interval` (Engine 25), restarting OpenWEC with
-a recreated bridge uses `depends_on.restart` (Compose 2.17), and the optional
-`.env` uses `env_file.required` (Compose 2.24). Distribution packages are often
-older than that; check with `docker version` and `docker compose version`.
+Requirements: Docker Engine 25 or later and Docker Compose 2.26 or later. The
+image healthcheck uses `--start-interval` (Engine 25), `docker-compose.release.yml`
+mounts certificate volume subpaths (Compose 2.26), and restarting OpenWEC with
+a recreated bridge uses `depends_on.restart` (Compose 2.17). The optional
+`.env` uses `env_file.required`, which 2.26 also covers. On an older Compose,
+the `docker-compose.release.nosubpath.yml` override replaces the subpath
+mounts; see `docs/DISTRIBUTION.md`, "Certificate volume fallback". Distribution
+packages are often older; check with `docker version` and `docker compose version`.
 
 ```bash
 cp .env.example .env
@@ -814,14 +817,14 @@ cp .env.example .env
 #   WELC_ADMIN_TOKEN=<long random token>
 #   or WELC_ADMIN_USER=admin + WELC_ADMIN_PASSWORD=<password>
 
-docker compose up -d --build
-docker compose ps
+docker compose -f docker-compose.yml up -d --build
+docker compose -f docker-compose.yml ps
 ```
 
 Verify:
 
 ```bash
-ADMIN_TOKEN=$(docker compose exec -T eventhorizon cat /data/admin_token)  # or your WELC_ADMIN_TOKEN
+ADMIN_TOKEN=$(docker compose -f docker-compose.yml exec -T eventhorizon cat /data/admin_token)  # or your WELC_ADMIN_TOKEN
 curl -s http://<collector>:8000/api/v1/health | jq
 curl -s http://<collector>:8000/api/v1/config/tls | jq
 curl -s -H "Authorization: Bearer $ADMIN_TOKEN" \
@@ -1025,7 +1028,7 @@ cp -a openwec/certs/. certs/
 ```
 
 If the existing server certificate only has the old collector IP in its SANs,
-set `WELC_PUBLIC_URL` (and/or `WELC_TLS_EXTRA_SANS`) and run `docker compose up -d`: the server
+set `WELC_PUBLIC_URL` (and/or `WELC_TLS_EXTRA_SANS`) and run `docker compose -f docker-compose.release.yml up -d`: the server
 certificate is reissued automatically against the current hostname/IPs while
 the existing CA (`ca.pem` / `ca-key.pem`) is kept, so WEF clients keep trusting
 the same CA.  Deleting `server-cert.pem` / `server-key.pem` by hand is no
@@ -1092,7 +1095,7 @@ deadline are appended to `/var/lib/bridge/quarantine.ndjson` on the
 the original OpenWEC line (`line`, or `line_base64` when it is not UTF-8).
 
 ```bash
-docker compose exec tcp-bridge cat /var/lib/bridge/quarantine.ndjson
+docker compose -f docker-compose.release.yml exec tcp-bridge cat /var/lib/bridge/quarantine.ndjson
 ```
 
 The file is capped at `BRIDGE_QUARANTINE_MAX_BYTES` (64 MiB). When it is full
@@ -1138,7 +1141,8 @@ State lives in three named volumes and the certificate directory:
 | `bridge_quarantine` | The bridge's quarantine file. |
 | `WELC_CERT_DIR_HOST` | CA, server key and certificate (bind mount, outside compose's volumes). |
 
-`docker compose down` keeps all of them. `docker compose down -v` deletes the
+`docker compose -f docker-compose.release.yml down` keeps all of them.
+`docker compose -f docker-compose.release.yml down -v` deletes the
 three volumes and is never part of an upgrade.
 
 Back them up before an upgrade, with the stack stopped. The commands use the
@@ -1146,7 +1150,7 @@ collector image compose built (`<project>-eventhorizon`), which has `tar`:
 
 ```bash
 P=eventhorizon
-docker compose -p "$P" down
+docker compose -f docker-compose.release.yml -p "$P" down
 for v in eventhorizon_data openwec_db bridge_quarantine; do
   docker run --rm -v "${P}_${v}:/v:ro" -v "$PWD:/backup" \
     --entrypoint tar "${P}-eventhorizon" czf "/backup/${v}.tgz" -C /v .
@@ -1164,8 +1168,8 @@ and the certificate directory explicitly:
 cd /path/to/checkout
 git pull                                    # or check out the release to roll back to
 export WELC_CERT_DIR_HOST=/absolute/path/to/certs    # or set it in .env
-docker compose -p eventhorizon down
-docker compose -p eventhorizon up -d --build
+docker compose -f docker-compose.yml -p eventhorizon down
+docker compose -f docker-compose.yml -p eventhorizon up -d --build
 ```
 
 * `down` first: compose stops OpenWEC before the bridge, so OpenWEC closes its

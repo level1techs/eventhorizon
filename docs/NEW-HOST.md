@@ -146,6 +146,15 @@ Restrict 8000/tcp to management networks where possible. Set
 `WELC_BIND_ADDRESS=127.0.0.1` when a reverse proxy on the same host fronts the
 UI. Keep 5986/tcp reachable from the Windows endpoints that forward events.
 
+### Firewall
+
+Docker-published ports bypass ufw's INPUT chain: the rules land in Docker's
+own `DOCKER`/`DOCKER-USER` chains and NAT, so `ufw deny 8000` does not block
+`-p 8000:8000`. Either bind published ports to the LAN address
+(`WELC_BIND_ADDRESS`, or an explicit `host:container` mapping), or add
+`DOCKER-USER` rules for the ports that must stay closed, or use a host firewall
+that understands Docker. Plain ufw alone is not that firewall.
+
 Trust the CA on Windows before relying on WEF or HTTPS:
 
 ```bash
@@ -160,6 +169,13 @@ openssl s_client -connect <host>:5986 -servername <WELC_WEF_HOSTNAME> \
   -CAfile eventhorizon-ca.pem </dev/null
 # Verify return code: 0 (ok)
 ```
+
+A bare `openssl s_client` or `curl` probe against `:5986` presents no client
+certificate, so OpenWEC logs warnings such as `NoCertificatesPresented` and
+drops the connection. That is expected mutual-TLS behaviour, not a fault: the
+probe proves the server certificate and CA chain only. To verify the WEF path
+end to end, present a client certificate issued from the collector CA (Windows
+Helper → Native WEF).
 
 ## 4. Ingest authentication
 
@@ -325,7 +341,7 @@ curl -s -X POST -H "Authorization: Bearer <admin-token>" \
 | `openwec` restarts or exits; log says it has no WEF host | `WELC_PUBLIC_URL` is unset or invalid. Set it and run `up -d`. |
 | WEF subscription enumerates but no events arrive; Windows event 995 (`EventDelivery failed`) | `WELC_WEF_HOSTNAME` is not resolvable from the clients, or is missing from the server certificate SAN. Use a client-reachable IP or FQDN, add it to `WELC_TLS_EXTRA_SANS` if it must stay out of `WELC_PUBLIC_URL`, and recreate the stack. Re-check with `openssl s_client`. |
 | System and Application events arrive but Security is empty | WEF reads the Security log as `NETWORK SERVICE`; it must be in `Event Log Readers`. Re-run the generated WEF setup script, which adds it and reads the group back. Confirm with `net localgroup "Event Log Readers"`. |
-| The UI returns 401 and no credential is known | Read the generated token: `docker compose exec eventhorizon cat /data/admin_token`. If a token was set in `.env`, use that instead. |
+| The UI returns 401 and no credential is known | Read the generated token: `docker compose -f docker-compose.release.yml exec -T eventhorizon cat /data/admin_token` (mode 0600 in the `eventhorizon_data` volume). If `WELC_ADMIN_TOKEN` is set in `.env`, use that instead. |
 | No LLM analysis; `llm_not_configured` | `WELC_LLM_ENABLED` is false or `WELC_LLM_ENDPOINT` is empty. `/api/v1/llm/test` works even when analysis is disabled. |
 | LLM test returns 401 or 403 | The model server requires an API key, or `WELC_LLM_API_KEY` is wrong. A key is sent as `Authorization: Bearer <key>`. |
 | LLM test returns 404 or `llm_bad_response` | Check the base URL includes `/v1`, the model id is what the server serves, and the server speaks the OpenAI chat-completions shape. |

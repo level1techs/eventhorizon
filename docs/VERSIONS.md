@@ -192,8 +192,7 @@ From `docs/CONFIGURATION.md`, "First run":
 | Tool | Minimum | Needed for |
 | --- | --- | --- |
 | Docker Engine | 25 | the image healthcheck's `--start-interval` |
-| Docker Compose | 2.24 | the optional `.env` (`env_file.required`); restarting OpenWEC with a recreated bridge needs 2.17 |
-| Docker Compose | 2.26 | `docker-compose.release.yml` mounts certificate subpaths; older Compose needs the no-subpath override |
+| Docker Compose | 2.26 | `docker-compose.release.yml` mounts certificate subpaths; older Compose needs the no-subpath override. 2.26 also covers the optional `.env` (`env_file.required`); restarting OpenWEC with a recreated bridge needs 2.17 |
 
 ## What the generated scripts expect on endpoints
 

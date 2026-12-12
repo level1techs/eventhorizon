@@ -234,6 +234,14 @@ mount, where the file is not present in the container at all: prefer upgrading
 Compose. `docs/CONFIGURATION.md`, "OpenWEC's copies", describes the published
 layout.
 
+### Building from source
+
+The published images are the supported path. Building from a checkout with
+`docker compose -f docker-compose.yml up -d --build` needs Docker Engine 25 and
+Compose 2.26, and on Ubuntu the `docker-buildx` package: the OpenWEC wrapper
+uses `COPY --chmod`, which needs the BuildKit/buildx builder that a bare
+`docker.io` install does not provide.
+
 ## Upgrading without a checkout
 
 The compose file and `.env` are all a deployment needs. Keep them in a small
@@ -320,8 +328,8 @@ automatically: a new project name starts a new, empty set of volumes, so the
 collector would create a new database and a new CA and the existing events
 would look lost.
 
-Either keep addressing the old project - `docker compose -p
-windows-event-collector ...`, or `COMPOSE_PROJECT_NAME=windows-event-collector`
+Either keep addressing the old project - `docker compose -f docker-compose.release.yml -p windows-event-collector ...`,
+or set `COMPOSE_PROJECT_NAME=windows-event-collector`
 in `.env`; the compose file's `name:` does not override either - or copy the
 data to the names the release compose uses (the table above) before the first
 start. Copying is also the path from a checkout deployment to the release
