@@ -18,7 +18,9 @@ def copy_sources(dockerfile: Path) -> list[str]:
     sources = []
     for line in dockerfile.read_text().splitlines():
         if line.startswith("COPY "):
-            sources.extend(line.split()[1:-1])
+            sources.extend(
+                part for part in line.split()[1:-1] if not part.startswith("--")
+            )
     return sources
 
 
@@ -64,9 +66,32 @@ class ImageTest(unittest.TestCase):
 
     def test_the_bridge_context_keeps_old_certificates_out(self):
         patterns = ignore_patterns(ROOT / "openwec" / ".dockerignore")
-        for required in ("certs", "**/*.pem", "**/*.key"):
+        for required in ("certs", "**/*.pem", "**/*.key", ".env", ".env.*"):
             self.assertIn(required, patterns)
         for source in copy_sources(ROOT / "openwec" / "Dockerfile.bridge"):
+            self.assertTrue((ROOT / "openwec" / source).exists(), source)
+
+
+class OpenwecWrapperImageTest(unittest.TestCase):
+    def setUp(self):
+        self.dockerfile = ROOT / "openwec" / "Dockerfile"
+
+    def test_the_wrapper_bakes_in_the_configuration(self):
+        text = self.dockerfile.read_text()
+        self.assertIn("COPY openwec.conf.toml /etc/openwec.conf.toml.template", text)
+        self.assertIn("COPY --chmod=0755 entrypoint.sh /usr/local/bin/openwec-entrypoint.sh", text)
+        self.assertIn("COPY conf/ /etc/openwec.d/", text)
+        self.assertIn('ENTRYPOINT ["/usr/local/bin/openwec-entrypoint.sh"]', text)
+
+    def test_the_wrapper_pins_the_openwec_base_by_digest(self):
+        text = self.dockerfile.read_text()
+        self.assertRegex(
+            text,
+            r"ARG OPENWEC_IMAGE=ghcr\.io/cea-sec/openwec@sha256:[0-9a-f]{64}",
+        )
+
+    def test_what_the_wrapper_copies_is_in_the_build_context(self):
+        for source in copy_sources(self.dockerfile):
             self.assertTrue((ROOT / "openwec" / source).exists(), source)
 
 

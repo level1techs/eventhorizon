@@ -54,7 +54,50 @@ from the web UI's Windows Helper or Linux Helper page:
 | Laptop script, run when you start it | Windows | `POST /api/v1/events/ingest` |
 | Linux shipper, from journald | Linux | `POST /api/v1/events/ingest` |
 
-## Quick start
+## Run from published images
+
+Prebuilt images are published to GitHub Container Registry, so a deployment
+needs neither a checkout nor a build. Download the release compose file, point
+`WELC_PUBLIC_URL` at the address agents use to reach this collector, and start:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/level1techs/eventhorizon/main/docker-compose.release.yml
+printf 'WELC_PUBLIC_URL=http://192.0.2.10:8000\nEVENTHORIZON_VERSION=0.1.12\n' > .env
+docker compose -f docker-compose.release.yml up -d
+```
+
+That pulls `ghcr.io/level1techs/eventhorizon` (collector and web UI),
+`ghcr.io/level1techs/eventhorizon-openwec` (WEF listener) and
+`ghcr.io/level1techs/eventhorizon-bridge` (OpenWEC-to-collector bridge). The
+compose file has no `build:` and no bind mount into a source tree; the compose
+file and an optional `.env` are the only inputs. It needs Docker Engine 25 and
+Docker Compose 2.26; see `docs/DISTRIBUTION.md` for the certificate-volume
+fallback on older Compose.
+
+The API and web UI also run alone, without WEF:
+
+```bash
+docker run -d --name eventhorizon -p 8000:8000 \
+  -v eventhorizon_data:/data -v eventhorizon_certs:/certs \
+  ghcr.io/level1techs/eventhorizon:latest
+```
+
+Sign in with the admin token. It is generated on first start and stored in the
+`eventhorizon_data` volume at `/data/admin_token`:
+
+```bash
+docker compose -f docker-compose.release.yml exec eventhorizon cat /data/admin_token
+# single container:
+docker exec eventhorizon cat /data/admin_token
+```
+
+Port 8000 serves the UI and API, 5986 serves native WEF, and 9000 is internal to
+the compose network. The images are **linux/amd64 only** because the pinned
+OpenWEC base is; arm64 hosts can run them under emulation but should not use
+that for production collection. Tags, digests, GHCR visibility, upgrades and
+volume backups are covered in `docs/DISTRIBUTION.md`.
+
+## Quick start (from source)
 
 ```bash
 cp .env.example .env
@@ -148,6 +191,7 @@ working name.
 
 | Document | What it covers |
 | --- | --- |
+| `docs/DISTRIBUTION.md` | Published images, tags and digests, pull-only deployment, upgrades and volume backups |
 | `docs/CONFIGURATION.md` | Every setting, auth and TLS modes, the API, upgrades and rollback |
 | `docs/INGEST-FORWARDERS.md` | The Windows forwarders, native WEF and the laptop script |
 | `docs/LINUX-HELPER.md` | The Linux script and its shipper, per distribution |
@@ -161,9 +205,10 @@ working name.
 windows-event-collector/
 |-- backend/              FastAPI app, static UI bundle, requirements
 |-- frontend/             Vue 3 source (Vite)
-|-- openwec/              OpenWEC config and the TCP bridge
+|-- openwec/              OpenWEC wrapper image, config and the TCP bridge
 |-- docs/                 Operator documentation (see Documentation)
-|-- docker-compose.yml    Collector, OpenWEC, and bridge services
+|-- docker-compose.yml    Build-from-source stack: collector, OpenWEC, bridge
+|-- docker-compose.release.yml  Pull-only stack for published images
 |-- Dockerfile            Collector image
 |-- docker-entrypoint.sh  Certificate directory preparation
 |-- run.sh                Container launcher

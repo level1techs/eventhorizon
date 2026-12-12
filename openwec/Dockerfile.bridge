@@ -14,4 +14,11 @@ COPY bridge.py .
 
 EXPOSE 9000
 
+# The bridge opens its listener only after the collector accepts a heartbeat,
+# so "listening" is the readiness signal.  It has no HTTP endpoint of its own.
+# Read the listening socket from /proc rather than connecting: every connection
+# is treated as an OpenWEC client and logged as one.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD python3 -c "import sys; rows = [l.split() for f in ('/proc/net/tcp', '/proc/net/tcp6') for l in open(f).read().splitlines()[1:] if l.split()[3] == '0A' and l.split()[1].rsplit(':', 1)[1].upper() == '2328']; sys.exit(0 if rows else 1)"
+
 CMD ["python3", "bridge.py"]

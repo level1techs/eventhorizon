@@ -1,0 +1,188 @@
+# Publish the three Event Horizon images to GitHub Container Registry.
+#
+# A push of a v* tag publishes that release; workflow_dispatch republishes an
+# existing version (for example after a base-image rebuild).  Every image is
+# linux/amd64: the pinned OpenWEC base image is amd64-only, and the collector
+# and bridge are published for the same platform so one host can run the stack.
+#
+# Tags, from docker/metadata-action:
+#   <version>        e.g. 0.1.12
+#   <major>.<minor>  e.g. 0.1
+#   sha-<short>      the commit the image was built from
+#   latest           only for a non-prerelease version
+name: Release images
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish, without the leading v (for example 0.2.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  OWNER: level1techs
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  publish:
+    name: Build and push linux/amd64 images
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve the version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            version="${INPUT_VERSION#v}"
+          else
+            version="${GITHUB_REF_NAME#v}"
+          fi
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$'; then
+            echo "::error::'$version' is not a semantic version (expected X.Y.Z, optionally with a suffix)"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Publishing $version"
+
+      # QEMU is not needed for linux/amd64 on the hosted runner; it is set up so
+      # that adding another platform later does not also need a new step.
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Metadata for the collector
+        id: meta_collector
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        with:
+          images: ghcr.io/${{ env.OWNER }}/eventhorizon
+          tags: |
+            type=semver,pattern={{version}},value=${{ steps.version.outputs.version }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ steps.version.outputs.version }}
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable=${{ !contains(steps.version.outputs.version, '-') }}
+
+      - name: Metadata for the bridge
+        id: meta_bridge
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        with:
+          images: ghcr.io/${{ env.OWNER }}/eventhorizon-bridge
+          tags: |
+            type=semver,pattern={{version}},value=${{ steps.version.outputs.version }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ steps.version.outputs.version }}
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable=${{ !contains(steps.version.outputs.version, '-') }}
+
+      - name: Metadata for the OpenWEC wrapper
+        id: meta_openwec
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        with:
+          images: ghcr.io/${{ env.OWNER }}/eventhorizon-openwec
+          tags: |
+            type=semver,pattern={{version}},value=${{ steps.version.outputs.version }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ steps.version.outputs.version }}
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable=${{ !contains(steps.version.outputs.version, '-') }}
+
+      - name: Build and push the collector
+        id: build_collector
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta_collector.outputs.tags }}
+          labels: ${{ steps.meta_collector.outputs.labels }}
+          build-args: VERSION=${{ steps.version.outputs.version }}
+          provenance: true
+          sbom: true
+          cache-from: type=gha,scope=collector
+          cache-to: type=gha,mode=max,scope=collector
+
+      - name: Build and push the bridge
+        id: build_bridge
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: openwec
+          file: openwec/Dockerfile.bridge
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta_bridge.outputs.tags }}
+          labels: ${{ steps.meta_bridge.outputs.labels }}
+          build-args: VERSION=${{ steps.version.outputs.version }}
+          provenance: true
+          sbom: true
+          cache-from: type=gha,scope=bridge
+          cache-to: type=gha,mode=max,scope=bridge
+
+      - name: Build and push the OpenWEC wrapper
+        id: build_openwec
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: openwec
+          file: openwec/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta_openwec.outputs.tags }}
+          labels: ${{ steps.meta_openwec.outputs.labels }}
+          provenance: true
+          sbom: true
+          cache-from: type=gha,scope=openwec
+          cache-to: type=gha,mode=max,scope=openwec
+
+      - name: Publish the summary
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          {
+            echo "## Event Horizon ${VERSION}"
+            echo
+            echo "| Image | Digest |"
+            echo "| --- | --- |"
+            echo "| \`ghcr.io/level1techs/eventhorizon\` | \`${{ steps.build_collector.outputs.digest }}\` |"
+            echo "| \`ghcr.io/level1techs/eventhorizon-bridge\` | \`${{ steps.build_bridge.outputs.digest }}\` |"
+            echo "| \`ghcr.io/level1techs/eventhorizon-openwec\` | \`${{ steps.build_openwec.outputs.digest }}\` |"
+            echo
+            echo "Pull the release:"
+            echo
+            echo '```'
+            echo "docker pull ghcr.io/level1techs/eventhorizon:${VERSION}"
+            echo "docker pull ghcr.io/level1techs/eventhorizon-bridge:${VERSION}"
+            echo "docker pull ghcr.io/level1techs/eventhorizon-openwec:${VERSION}"
+            echo '```'
+            echo
+            echo "Set \`EVENTHORIZON_VERSION=${VERSION}\` and run \`docker compose -f docker-compose.release.yml up -d\`."
+          } >> "$GITHUB_STEP_SUMMARY"

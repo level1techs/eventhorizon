@@ -108,6 +108,10 @@ jobs:
           persist-credentials: false
       - name: Check the compose file
         run: docker compose config --quiet
+      - name: Check the pull-only release compose file
+        # A dummy version proves the file interpolates and that it never falls
+        # back to a build: every service must name a published image.
+        run: EVENTHORIZON_VERSION=0.0.0 docker compose -f docker-compose.release.yml config --quiet
       - name: Build the collector image
         run: docker build -t eventhorizon:ci .
       - name: Build the bridge image

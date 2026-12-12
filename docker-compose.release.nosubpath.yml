@@ -1,0 +1,45 @@
+# Fallback for hosts whose Docker Compose predates volume subpaths (2.26).
+#
+# Use it together with the release file, never alone:
+#
+#   docker compose -f docker-compose.release.yml \
+#                  -f docker-compose.release.nosubpath.yml up -d
+#
+# It replaces the two subpath mounts with whole-volume read-only mounts.  The
+# OpenWEC and bridge images are pointed at their published subdirectories:
+#
+#   openwec    /certs/openwec   (ca.pem, server-cert.pem, server-key.pem,
+#                                wef-hostname, generation)
+#   bridge     /certs/bridge    (ca.pem)
+#
+# The whole certificate volume also contains the CA private key, ca-key.pem.
+# The collector writes it mode 0600, owned by root, and OpenWEC runs as uid
+# 1000, so it cannot be read there.  The collector's own /certs mount stays
+# writable and is not overridden.
+#
+# Prefer upgrading Compose: with subpath support neither container can even see
+# the CA private key's directory entry at the mount root.
+services:
+  openwec:
+    environment:
+      OPENWEC_CERT_DIR: /certs/openwec
+    volumes:
+      - type: volume
+        source: eventhorizon_certs
+        target: /certs
+        read_only: true
+      - type: volume
+        source: openwec_db
+        target: /var/lib/openwec/db
+
+  tcp-bridge:
+    environment:
+      BRIDGE_CA_FILE: /certs/bridge/ca.pem
+    volumes:
+      - type: volume
+        source: eventhorizon_certs
+        target: /certs
+        read_only: true
+      - type: volume
+        source: bridge_quarantine
+        target: /var/lib/bridge

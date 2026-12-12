@@ -1,9 +1,15 @@
-# Build context of the bridge image (openwec/Dockerfile.bridge), which copies
-# only bridge.py and requirements-bridge.txt.  Older layouts kept certificates
-# and keys in openwec/certs: never send them to a builder.
+# Build context of the bridge image (openwec/Dockerfile.bridge) and the OpenWEC
+# wrapper image (openwec/Dockerfile).  Between them they copy only bridge.py,
+# requirements-bridge.txt, openwec.conf.toml, entrypoint.sh and conf/.  Older
+# layouts kept certificates and keys in openwec/certs: never send them to a
+# builder.
 certs
 **/*.pem
 **/*.key
 tests
 **/__pycache__
 **/*.pyc
+.env
+.env.*
+**/*.db
+*.log

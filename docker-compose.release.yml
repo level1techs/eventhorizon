@@ -1,0 +1,217 @@
+# Event Horizon release stack: published images only, no checkout required.
+#
+# Get the collector and web UI running with two commands:
+#
+#   printf 'WELC_PUBLIC_URL=http://<host>:8000\n' > .env
+#   docker compose -f docker-compose.release.yml up -d
+#
+# The compose file pulls ghcr.io/level1techs/eventhorizon,
+# .../eventhorizon-bridge and .../eventhorizon-openwec.  There is no `build:`
+# and no bind mount into a source tree, so this file and an optional .env are
+# the only inputs.  Set EVENTHORIZON_VERSION (in .env or the environment) to a
+# release tag; the default, latest, follows the newest non-prerelease release.
+#
+# Requirements
+# ------------
+# * Docker Engine 25 or later (the collector image healthcheck uses
+#   --start-interval).
+# * Docker Compose 2.26 or later: OpenWEC and the bridge mount a subpath of the
+#   certificate volume, so each sees only its own directory.  On an older
+#   Compose, see docs/DISTRIBUTION.md, "Certificate volume fallback".
+# * WELC_PUBLIC_URL must be set for helper scripts and for OpenWEC.  It is the
+#   address agents use to reach this collector, for example
+#   http://192.0.2.10:8000.  Until it is set, helpers answer 409 and the
+#   openwec container cannot start.
+#
+# State
+# -----
+# Everything persistent is a named volume (see docs/DISTRIBUTION.md, "Backup
+# and restore"):
+#   eventhorizon_data              database, settings, generated admin token
+#   eventhorizon_certs             CA, server certificate and key
+#   eventhorizon_openwec_db        OpenWEC bookmarks and heartbeats
+#   eventhorizon_bridge_quarantine events the bridge could not deliver
+# `docker compose ... down -v` deletes them; plain `down` keeps them.
+#
+# Certificates
+# ------------
+# The collector owns eventhorizon_certs read-write and publishes
+# <certs>/openwec/ and <certs>/bridge/ for the other two services.  They mount
+# only that subpath, read-only, so the CA private key never leaves the
+# collector's container.
+name: eventhorizon
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  eventhorizon:
+    image: ghcr.io/level1techs/eventhorizon:${EVENTHORIZON_VERSION:-latest}
+    ports:
+      # WELC_BIND_ADDRESS empty: every interface (IPv4 and IPv6).  Set it to
+      # 127.0.0.1 behind a reverse proxy on the same host.
+      - "${WELC_BIND_ADDRESS:-}:${WELC_PORT:-8000}:${WELC_PORT:-8000}"
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - type: volume
+        source: eventhorizon_data
+        target: /data
+      - type: volume
+        source: eventhorizon_certs
+        target: /certs
+    environment:
+      - WELC_DATABASE_URL=sqlite+aiosqlite:////data/events.db
+      - WELC_STORAGE_DIR=/data
+      - WELC_CERT_DIR=/certs
+      - WELC_PORT=${WELC_PORT:-8000}
+      - WELC_CORS_ORIGINS=${WELC_CORS_ORIGINS:-}
+      # Kept explicit so the effective deployment is visible in `compose config`.
+      - WELC_HOSTNAME=${WELC_HOSTNAME:-eventhorizon}
+      - WELC_PUBLIC_URL=${WELC_PUBLIC_URL:-}
+      - WELC_WEF_HOSTNAME=${WELC_WEF_HOSTNAME:-}
+      - WELC_AUTH_MODE=${WELC_AUTH_MODE:-auto}
+      # Empty: a token is generated on first start and kept in /data/admin_token.
+      - WELC_ADMIN_TOKEN=${WELC_ADMIN_TOKEN:-}
+      - WELC_ADMIN_USER=${WELC_ADMIN_USER:-}
+      - WELC_ADMIN_PASSWORD=${WELC_ADMIN_PASSWORD:-}
+      # The same interpolated value the bridge gets as BRIDGE_AUTH_TOKEN, so
+      # the two can never disagree.
+      - WELC_INGEST_TOKEN=${WELC_INGEST_TOKEN:-}
+      - WELC_TLS_MODE=${WELC_TLS_MODE:-auto}
+      - WELC_TLS_EXTRA_SANS=${WELC_TLS_EXTRA_SANS:-}
+      - WELC_TLS_KEY_GID=${WELC_TLS_KEY_GID:-1000}
+      - WELC_WEB_TLS=${WELC_WEB_TLS:-false}
+      - WELC_LLM_ENDPOINT=${WELC_LLM_ENDPOINT:-}
+      - WELC_LLM_API_KEY=${WELC_LLM_API_KEY:-}
+      - WELC_LLM_MODEL=${WELC_LLM_MODEL:-gpt-4o-mini}
+      - WELC_LLM_ENABLED=${WELC_LLM_ENABLED:-false}
+      - WELC_LLM_TIMEOUT=${WELC_LLM_TIMEOUT:-120}
+      - WELC_LLM_MAX_TOKENS=${WELC_LLM_MAX_TOKENS:-8000}
+    networks:
+      - backend
+    restart: unless-stopped
+    # uvicorn gives open requests 20 s to finish on SIGTERM; Docker's default
+    # of 10 s would kill it first.
+    stop_grace_period: 30s
+    # The healthcheck is defined once, in the Dockerfile.
+    logging: *default-logging
+
+  openwec:
+    image: ghcr.io/level1techs/eventhorizon-openwec:${EVENTHORIZON_VERSION:-latest}
+    ports:
+      # WELC_WEF_BIND_ADDRESS empty: every interface.  Windows clients connect here.
+      - "${WELC_WEF_BIND_ADDRESS:-}:5986:5986"
+    volumes:
+      # Only the copies the collector publishes for OpenWEC: the CA
+      # certificate, the server certificate and key, the WEF host and a
+      # generation digest.  The CA private key stays out of this container.
+      - type: volume
+        source: eventhorizon_certs
+        target: /certs
+        read_only: true
+        volume:
+          subpath: openwec
+      - type: volume
+        source: openwec_db
+        target: /var/lib/openwec/db
+    depends_on:
+      tcp-bridge:
+        condition: service_started
+        # A recreated bridge restarts OpenWEC too: OpenWEC learns that its
+        # peer is gone only when a write fails, so it would acknowledge one
+        # batch written into the old connection.
+        restart: true
+      # The app publishes OpenWEC's files before it reports healthy, so
+      # OpenWEC never starts against a missing or partially written set.
+      eventhorizon:
+        condition: service_healthy
+    networks:
+      - wef
+    restart: unless-stopped
+    # While the collector is down, OpenWEC holds every unacknowledged batch in
+    # memory.  Past this limit it is restarted, and the clients send those
+    # batches again; without it a long outage can exhaust the host's memory.
+    mem_limit: ${WELC_OPENWEC_MEM_LIMIT:-1g}
+    # openwecd shuts down gracefully on SIGTERM within about 10 s.
+    stop_grace_period: 20s
+    logging: *default-logging
+
+  tcp-bridge:
+    image: ghcr.io/level1techs/eventhorizon-bridge:${EVENTHORIZON_VERSION:-latest}
+    # Documentation only: `expose` neither grants nor restricts access.  The
+    # `wef` and `backend` networks decide who can connect.
+    expose:
+      - "9000"
+    environment:
+      # Empty: http(s)://eventhorizon:<WELC_PORT>/api/v1/events/ingest, https
+      # when WELC_WEB_TLS is on, verified against the collector CA and the
+      # name WELC_HOSTNAME (a required name in the collector's certificate).
+      - BRIDGE_TARGET_URL=${BRIDGE_TARGET_URL:-}
+      - WELC_PORT=${WELC_PORT:-8000}
+      - WELC_WEB_TLS=${WELC_WEB_TLS:-false}
+      - BRIDGE_CA_FILE=${BRIDGE_CA_FILE:-/certs/ca.pem}
+      - BRIDGE_TLS_SERVER_NAME=${BRIDGE_TLS_SERVER_NAME:-${WELC_HOSTNAME:-eventhorizon}}
+      - BRIDGE_AUTH_TOKEN=${WELC_INGEST_TOKEN:-}
+      # Fixed: the subscription's Tcp output connects to tcp-bridge:9000.
+      - BRIDGE_LISTEN_HOST=0.0.0.0
+      - BRIDGE_LISTEN_PORT=9000
+      - BRIDGE_BATCH_SIZE=${BRIDGE_BATCH_SIZE:-50}
+      - BRIDGE_BATCH_INTERVAL=${BRIDGE_BATCH_INTERVAL:-2.0}
+      # Empty: twice the batch size.
+      - BRIDGE_MAX_QUEUE=${BRIDGE_MAX_QUEUE:-}
+      - BRIDGE_MAX_LINE_BYTES=${BRIDGE_MAX_LINE_BYTES:-1048576}
+      - BRIDGE_REQUEST_TIMEOUT=${BRIDGE_REQUEST_TIMEOUT:-60}
+      # Keep it below stop_grace_period (30 s).
+      - BRIDGE_DRAIN_SECONDS=${BRIDGE_DRAIN_SECONDS:-20}
+      - BRIDGE_QUARANTINE_FILE=/var/lib/bridge/quarantine.ndjson
+      - BRIDGE_QUARANTINE_MAX_BYTES=${BRIDGE_QUARANTINE_MAX_BYTES:-67108864}
+    volumes:
+      # Events the collector rejects, or that cannot be delivered before a
+      # shutdown deadline, are kept here (NDJSON) instead of being dropped.
+      - type: volume
+        source: bridge_quarantine
+        target: /var/lib/bridge
+      # Only the CA certificate, which the collector copies here for the
+      # bridge; nothing else from the certificate volume.
+      - type: volume
+        source: eventhorizon_certs
+        target: /certs
+        read_only: true
+        volume:
+          subpath: bridge
+    depends_on:
+      eventhorizon:
+        condition: service_healthy
+    networks:
+      - wef
+      - backend
+    restart: unless-stopped
+    # The bridge keeps about two batches; this bounds a misbehaving peer.
+    mem_limit: ${WELC_BRIDGE_MEM_LIMIT:-512m}
+    # On SIGTERM the bridge stops accepting, reads its connections to EOF and
+    # delivers for up to 20 s (BRIDGE_DRAIN_SECONDS) before quarantining the rest.
+    stop_grace_period: 30s
+    logging: *default-logging
+
+networks:
+  # Neither is internal: OpenWEC publishes 5986 from `wef`, and the collector
+  # publishes 8000 and calls the LLM endpoint from `backend`.
+  wef:
+  backend:
+
+volumes:
+  # Explicit names: backup and restore commands do not depend on the project
+  # name, and they stay the same whichever directory the compose file is in.
+  eventhorizon_data:
+    name: eventhorizon_data
+  eventhorizon_certs:
+    name: eventhorizon_certs
+  openwec_db:
+    name: eventhorizon_openwec_db
+  bridge_quarantine:
+    name: eventhorizon_bridge_quarantine

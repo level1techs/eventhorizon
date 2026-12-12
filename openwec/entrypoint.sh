@@ -16,6 +16,9 @@
 # The collector publishes what OpenWEC needs in <cert dir>/openwec/, which
 # compose mounts read-only at /certs: ca.pem, server-cert.pem, server-key.pem,
 # wef-hostname, and `generation`, a digest of the other four written last.
+# A host without Compose subpath support mounts the whole certificate volume
+# and sets OPENWEC_CERT_DIR=/certs/openwec instead; the template's __CERT_DIR__
+# placeholder follows whichever path is in use.
 # openwecd loads certificates only at startup (SIGHUP reloads its loggers and
 # subscriptions only), so a watcher restarts it when `generation` changes: it
 # sends SIGTERM to openwecd, which shuts down cleanly, and the restart policy
@@ -95,8 +98,8 @@ case "$WEF_HOSTNAME" in
         ;;
 esac
 
-sed "s|__WEF_HOSTNAME__|$WEF_HOSTNAME|g" "$TEMPLATE" > "$RENDERED"
-echo "openwec-entrypoint: rendered $RENDERED with hostname=$WEF_HOSTNAME"
+sed -e "s|__WEF_HOSTNAME__|$WEF_HOSTNAME|g" -e "s|__CERT_DIR__|$CERT_DIR|g" "$TEMPLATE" > "$RENDERED"
+echo "openwec-entrypoint: rendered $RENDERED with hostname=$WEF_HOSTNAME certificates=$CERT_DIR"
 
 if [ "$RENDER_ONLY" = "1" ]; then
     exit 0

@@ -25,9 +25,12 @@ max_content_length = 4194304
 
 [collectors.authentication]
 type = "Tls"
-ca_certificate = "/certs/ca.pem"
-server_private_key = "/certs/server-key.pem"
-server_certificate = "/certs/server-cert.pem"
+# Rendered at container start as well: __CERT_DIR__ is $OPENWEC_CERT_DIR, /certs
+# when OpenWEC mounts the published subdirectory, or /certs/openwec when a host
+# without Compose subpath support mounts the whole certificate volume.
+ca_certificate = "__CERT_DIR__/ca.pem"
+server_private_key = "__CERT_DIR__/server-key.pem"
+server_certificate = "__CERT_DIR__/server-cert.pem"
 
 [logging]
 verbosity = "info"

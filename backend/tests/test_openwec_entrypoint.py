@@ -115,6 +115,24 @@ class EntrypointWatcherTest(unittest.TestCase):
         self.assertIn(f"started {proc.pid} -c {self.rendered}", log)
         self.assertIn('hostname = "wef.example.lan"', self.rendered.read_text())
 
+    def test_renders_the_certificate_directory_too(self):
+        # The wrapper image bakes the template in; a host without Compose
+        # subpath support mounts the whole certificate volume and points
+        # OPENWEC_CERT_DIR at the published subdirectory instead.
+        self.template.write_text('ca_certificate = "__CERT_DIR__/ca.pem"\n')
+        env = dict(
+            os.environ,
+            OPENWEC_CERT_DIR=str(self.certs),
+            OPENWEC_TEMPLATE=str(self.template),
+            OPENWEC_CONFIG=str(self.rendered),
+            OPENWEC_RENDER_ONLY="1",
+        )
+        proc = subprocess.run(
+            ["bash", str(ENTRYPOINT)], env=env, capture_output=True, text=True, timeout=10
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn(f'ca_certificate = "{self.certs}/ca.pem"', self.rendered.read_text())
+
     def test_a_new_generation_restarts_openwecd_with_sigterm(self):
         proc = self.start()
         self.assertTrue(self.wait_for(lambda: "started" in self.log_text()))
