@@ -30,7 +30,7 @@ changed. `docker compose restart` does not apply the change.
 | `WELC_CORS_ORIGINS` | empty | Comma-separated origins allowed to call the API from other sites. Empty means same-origin only (no CORS headers). `*` allows any origin but disables credentialed CORS (browsers forbid combining them); set explicit origins to allow credentials. |
 | `WELC_API_DOCS` | `false` | Serve the interactive API docs at `/docs`, `/redoc` and `/openapi.json`. They are public when enabled. |
 | `WELC_FORWARDED_ALLOW_IPS` | `127.0.0.1` | Peers whose `X-Forwarded-For` / `X-Forwarded-Proto` headers are trusted: comma-separated addresses or CIDR ranges, or `*` for any. See "Behind a reverse proxy". |
-| `WELC_VERSION` | `0.1.13` | Version string reported by `/api/v1`, `GET /api/v1/config` and, to signed-in callers, `/api/v1/health`. Usually left alone. |
+| `WELC_VERSION` | `0.1.14` | Version string reported by `/api/v1`, `GET /api/v1/config` and, to signed-in callers, `/api/v1/health`. Usually left alone. |
 
 ### Identity
 

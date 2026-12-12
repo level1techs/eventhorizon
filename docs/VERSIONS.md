@@ -1,6 +1,6 @@
 # Version record
 
-What Event Horizon 0.1.13 is built from and runs on, recorded on 2026-12-12.
+What Event Horizon 0.1.14 is built from and runs on, recorded on 2026-12-12.
 Support windows come from the upstream schedules named in each section, as
 published on that date. **Unverified** marks what could not be checked.
 Update this file whenever a pin changes.
@@ -9,9 +9,9 @@ Update this file whenever a pin changes.
 
 | Where | Version |
 | --- | --- |
-| `Dockerfile`, `openwec/Dockerfile.bridge` (`ARG VERSION`, image label `org.opencontainers.image.version`) | 0.1.13 |
-| `WELC_VERSION` default (reported by `GET /api/v1`, and by `GET /api/v1/health` to signed-in callers) | 0.1.13 |
-| `frontend/package.json` `version` | 0.1.13 |
+| `Dockerfile`, `openwec/Dockerfile.bridge` (`ARG VERSION`, image label `org.opencontainers.image.version`) | 0.1.14 |
+| `WELC_VERSION` default (reported by `GET /api/v1`, and by `GET /api/v1/health` to signed-in callers) | 0.1.14 |
+| `frontend/package.json` `version` | 0.1.14 |
 | Published image tags | the repository tag without the leading `v`; the workflow passes it as `VERSION` to the collector and bridge builds |
 
 ## Published images
