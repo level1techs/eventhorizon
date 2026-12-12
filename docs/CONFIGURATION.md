@@ -800,14 +800,15 @@ newer release's verify checks them.
 
 ## First run
 
-Requirements: Docker Engine 25 or later and Docker Compose 2.26 or later. The
-image healthcheck uses `--start-interval` (Engine 25), `docker-compose.release.yml`
-mounts certificate volume subpaths (Compose 2.26), and restarting OpenWEC with
-a recreated bridge uses `depends_on.restart` (Compose 2.17). The optional
-`.env` uses `env_file.required`, which 2.26 also covers. On an older Compose,
-the `docker-compose.release.nosubpath.yml` override replaces the subpath
-mounts; see `docs/DISTRIBUTION.md`, "Certificate volume fallback". Distribution
-packages are often older; check with `docker version` and `docker compose version`.
+Requirements: Docker Engine 25 or later. Docker Compose 2.24 or later runs
+`docker-compose.yml`: the image healthcheck uses `--start-interval` (Engine 25),
+restarting OpenWEC with a recreated bridge uses `depends_on.restart` (Compose
+2.17), and the optional `.env` uses `env_file.required` (Compose 2.24).
+`docker-compose.release.yml` needs Compose 2.26, which mounts certificate volume
+subpaths; on an older Compose the `docker-compose.release.nosubpath.yml`
+override replaces the subpath mounts, see `docs/DISTRIBUTION.md`, "Certificate
+volume fallback". Distribution packages are often older; check with
+`docker version` and `docker compose version`.
 
 ```bash
 cp .env.example .env
