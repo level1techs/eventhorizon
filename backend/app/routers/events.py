@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import time
@@ -5,18 +6,24 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Query, HTTPException
 from app.channel_families import FAMILY_MEMBERS_LISTED, fold as fold_channels, members as family_members
 from app.database import get_db
-from app import search as search_index
+from app import history, search as search_index
 from app.event_filters import benign_mode as parse_benign, effective_window, filter_clauses, time_bound
 from app.eventtime import ts_expr
 from app.grouping import WINDOW_MAX as GROUP_WINDOW_MAX
-from app.models import EventResponse, EventDetailResponse, EventListResponse
+from app.models import EventResponse, EventDetailResponse, EventListResponse, EventPurgeRequest
 from app.timeutil import iso_utc
 from app.benign import load_rule_map, row_stamp, tag_payload
-from app.housekeeping import purge_old
+from app.housekeeping import purge_old, _refresh_holds
 from app.levels import severity_from_level as _severity_from_level
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+# A targeted purge is capped so one call cannot hold the writer for minutes.
+# The caller repeats the call while ``truncated`` is true.
+PURGE_EVENT_CAP = 500_000
+PURGE_EVENT_CHUNK = 1000
+PURGE_EVENT_PAUSE_SECONDS = 0.05
 
 def _category_from_parsed(parsed_json):
     """Extract {category, observation_type, event_type} from a stored
@@ -713,3 +720,139 @@ async def purge_events(
         "deleted": counts["info"] + counts["important"],
         "held_events": counts["held_events"],
     }
+
+
+@router.post(
+    "/events/purge",
+    summary="Purge Events by Filter",
+    description=(
+        "Delete events matching `event_id`, optionally narrowed by "
+        "`source_computer` and `before` (ISO-8601 event time). An empty "
+        "filter is refused: give `event_id`, or give `source_computer` "
+        "together with `before`. `dry_run` defaults to true; pass false to "
+        "delete. Events behind open or acknowledged findings are held. At "
+        "most 500,000 rows are deleted per call and `truncated` says more "
+        "matches remain. Returns matched, deleted, dry_run, held and "
+        "truncated."
+    ),
+)
+async def purge_events_by_filter(payload: EventPurgeRequest):
+    event_id = payload.event_id
+    source = (payload.source_computer or "").strip()
+    before_text = (payload.before or "").strip()
+    if event_id is None and not (source and before_text):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Refusing an empty purge filter: give event_id, or "
+                "source_computer together with before."
+            ),
+        )
+
+    clauses: list[str] = []
+    params: list = []
+    if event_id is not None:
+        clauses.append("event_id = ?")
+        params.append(event_id)
+    if source:
+        clauses.append("source_computer = ? COLLATE NOCASE")
+        params.append(source)
+    if before_text:
+        clauses.append(f"{ts_expr()} < ?")
+        params.append(time_bound("before", before_text))
+    where_sql = " AND ".join(clauses)
+
+    db = await get_db()
+    try:
+        # The same hold definition as retention: open and acknowledged findings
+        # keep their anchor and evidence events. Resolved findings do not.
+        await _refresh_holds(db)
+        await db.commit()
+
+        matched = (await (await db.execute(
+            f"SELECT COUNT(*) FROM events WHERE {where_sql}", params
+        )).fetchone())[0]
+        held = (await (await db.execute(
+            f"SELECT COUNT(*) FROM events WHERE {where_sql} "
+            "AND id IN (SELECT id FROM purge_hold)", params
+        )).fetchone())[0]
+        deletable = matched - held
+
+        if payload.dry_run:
+            return {
+                "matched": matched,
+                "deleted": 0,
+                "dry_run": True,
+                "held": held,
+                "truncated": deletable > PURGE_EVENT_CAP,
+            }
+
+        deleted = 0
+        last_id = 0
+        while deleted < PURGE_EVENT_CAP:
+            limit = min(PURGE_EVENT_CHUNK, PURGE_EVENT_CAP - deleted)
+            rows = await (await db.execute(
+                f"SELECT id FROM events WHERE {where_sql} AND id > ? "
+                "AND id NOT IN (SELECT id FROM purge_hold) "
+                "ORDER BY id LIMIT ?",
+                [*params, last_id, limit],
+            )).fetchall()
+            if not rows:
+                break
+            last_id = rows[-1]["id"]
+            ids = [row["id"] for row in rows]
+            placeholders = ",".join("?" * len(ids))
+            actual: list[int] = []
+            async with history.transaction(db) as tx:
+                # Holds again under the write lock: a finding opened since the
+                # scan protects its events from this very delete.
+                await _refresh_holds(db)
+                actual = [row["id"] for row in await (await db.execute(
+                    f"SELECT id FROM events WHERE id IN ({placeholders}) "
+                    "AND id NOT IN (SELECT id FROM purge_hold)",
+                    ids,
+                )).fetchall()]
+                if actual:
+                    marks = ",".join("?" * len(actual))
+                    released = await (await db.execute(
+                        f"SELECT id, status, event_id FROM findings "
+                        f"WHERE event_id IN ({marks})",
+                        actual,
+                    )).fetchall()
+                    released.sort(key=lambda row: row["id"])
+                    # A finding never loses its anchor without a history row.
+                    await tx.append(
+                        "finding_history",
+                        [history.evidence_released_row(row) for row in released],
+                    )
+                    await db.execute(
+                        f"UPDATE findings SET event_id = NULL "
+                        f"WHERE event_id IN ({marks})",
+                        actual,
+                    )
+                    await db.execute(
+                        f"DELETE FROM events WHERE id IN ({marks})", actual
+                    )
+            if actual:
+                deleted += len(actual)
+                await search_index.forget(db, actual)
+            elif len(rows) < limit:
+                break
+            if PURGE_EVENT_PAUSE_SECONDS:
+                await asyncio.sleep(PURGE_EVENT_PAUSE_SECONDS)
+
+        await _refresh_holds(db)
+        await db.commit()
+        remaining = (await (await db.execute(
+            f"SELECT COUNT(*) FROM events WHERE {where_sql} "
+            "AND id NOT IN (SELECT id FROM purge_hold)", params
+        )).fetchone())[0]
+        return {
+            "matched": matched,
+            "deleted": deleted,
+            "dry_run": False,
+            "held": held,
+            "truncated": remaining > 0,
+        }
+    finally:
+        await db.close()

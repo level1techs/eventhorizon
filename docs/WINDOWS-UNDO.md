@@ -102,8 +102,9 @@ Logon Events, Process Creation, Logon, Logoff, Account Lockout, Special
 Logon, Security Group Management, User Account Management, Audit Policy
 Change, Authentication Policy Change, Sensitive Privilege Use, Removable
 Storage, Other Logon/Logoff Events, Registry and File System. It sets
-Filtering Platform Connection to Failure only. Before its first change it
-saves `backup\auditpol-<date>.csv`.
+Filtering Platform Connection to Failure only (Success and Failure when the
+script was generated with `-IncludeAllowedConnections`). Before its first
+change it saves `backup\auditpol-<date>.csv`.
 
 **Recorded** in `state\original\auditpol.csv`.
 
@@ -137,7 +138,7 @@ $ours = @{
     '{0CCE921C-69AE-11D9-BED3-505054503030}' = '3'   # Other Logon/Logoff Events
     '{0CCE921E-69AE-11D9-BED3-505054503030}' = '3'   # Registry
     '{0CCE921D-69AE-11D9-BED3-505054503030}' = '3'   # File System
-    '{0CCE9226-69AE-11D9-BED3-505054503030}' = '2'   # Filtering Platform Connection
+    '{0CCE9226-69AE-11D9-BED3-505054503030}' = '2'   # Filtering Platform Connection (3 with -IncludeAllowedConnections)
 }
 $flags = @{
     '0' = '/success:disable /failure:disable'; '1' = '/success:enable /failure:disable'

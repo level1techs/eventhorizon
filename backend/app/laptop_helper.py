@@ -114,6 +114,11 @@ _LAPTOP_TEMPLATE = r"""<#
     Apply the one-time system configuration (requires Administrator).  Without
     this switch the script only reads and forwards; it never changes system
     settings.
+.PARAMETER IncludeAllowedConnections
+    With -Configure, also audit successful Filtering Platform connections
+    (events 5156 and 5158), not only blocked ones (5157).  High volume: this
+    logs every permitted connection and local port bind.  The default audits
+    failures only.
 .PARAMETER ResetCursor
     Move the cursor file aside and treat every channel as a first run.
 .PARAMETER IngestTokenFile
@@ -149,6 +154,7 @@ param(
     [int]$LookbackDays = 7,
     [int]$MaxEventsPerChannel = 5000,
     [switch]$Configure,
+    [switch]$IncludeAllowedConnections,
     [switch]$ResetCursor,
     [switch]$WhatIf,
     [string]$IngestTokenFile = ''

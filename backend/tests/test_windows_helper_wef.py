@@ -170,7 +170,11 @@ class PfxPasswordTest(unittest.TestCase):
 
     def test_there_is_no_password_parameter(self):
         self.assertNotIn("WefClientPfxPassword", self.script)
-        self.assertIn("    [string]$WefClientPfx = ''\n)", self.script)
+        self.assertIn(
+            "    [string]$WefClientPfx = '',\n"
+            "    [switch]$IncludeAllowedConnections = $false\n)",
+            self.script,
+        )
 
     def test_the_password_becomes_a_securestring_through_dotnet_calls(self):
         self.assertNotIn("ConvertTo-SecureString", self.script)

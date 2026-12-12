@@ -124,6 +124,26 @@ auditpol /set /subcategory:"System Integrity" /success:enable /failure:enable
 Plain `auditpol` calls do not abort a pasted block when one line fails, so the
 SKU-dependent entry cannot take the rest of the script down with it.
 
+### Existing hosts that already log every allowed connection
+
+An older helper enabled **success** auditing for Filtering Platform
+Connection. The policy stays on until it is changed explicitly, so such a host
+keeps writing event 5156 for every permitted connection and 5158 for every
+permitted port bind. Stop new ones while keeping blocked connections (5157):
+
+```powershell
+auditpol /set /subcategory:"Filtering Platform Connection" /success:disable /failure:enable
+```
+
+This changes the policy only. Events already stored remain until they age out
+of retention or are purged; `POST /api/v1/events/purge` removes a noisy
+event id for one host and time range (see
+[Configuration](CONFIGURATION.md#purging-one-noisy-event-type)). The generated
+setup script now sets this subcategory to failures only and re-running it also
+turns success auditing off on a host that had it. Pass
+`-IncludeAllowedConnections` to opt back into success auditing: that is high
+volume, because it logs every allowed connection and local port bind.
+
 If you are wrapping this in automation that treats native-command failures as
 errors, use a tolerant loop instead:
 
@@ -344,7 +364,10 @@ subcategories in three groups, defined in `backend/app/windows_helper.py`:
   `Other Logon/Logoff Events`, `Registry`, and `File System` entries.
 - `FAILURE_ONLY_AUDIT_SUBCATEGORIES` — `Filtering Platform Connection`, set
   with `/success:disable /failure:enable`, so a re-run also turns success
-  auditing off on a host that had it.
+  auditing off on a host that had it. Blocked connections (5157) are kept;
+  the 5156/5158 stream of every allowed connection is not. Pass
+  `-IncludeAllowedConnections` to the generated script to audit successes as
+  well (high volume).
 
 The script leaves the rest of the baseline above alone (Process Termination,
 the domain-controller Account Management subcategories, Other Account
@@ -365,8 +388,9 @@ undo the script's changes but replace the whole policy, including what was
 changed after setup. Its verification step then reads `auditpol /backup`
 output and checks the `Credential Validation` row (Setting Value 3), which is
 why that subcategory is worth keeping enabled even on a workstation, and the
-`Filtering Platform Connection` row (Setting Value 2; a SKU without that
-subcategory is noted, not failed).
+`Filtering Platform Connection` row (Setting Value 2; 3 when the script was
+run with `-IncludeAllowedConnections`; a SKU without that subcategory is
+noted, not failed).
 
 The Windows Helper page exposes a manual baseline under **Advanced: audit
 policy reference** (`frontend/src/views/WindowsHelper.vue`), with copy buttons

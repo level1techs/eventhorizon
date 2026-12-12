@@ -6,7 +6,7 @@
 # and bridge are published for the same platform so one host can run the stack.
 #
 # Tags, from docker/metadata-action:
-#   <version>        e.g. 0.1.12
+#   <version>        e.g. 0.1.13
 #   <major>.<minor>  e.g. 0.1
 #   sha-<short>      the commit the image was built from
 #   latest           only for a non-prerelease version

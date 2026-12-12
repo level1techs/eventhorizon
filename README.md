@@ -62,7 +62,7 @@ needs neither a checkout nor a build. Download the release compose file, point
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/level1techs/eventhorizon/main/docker-compose.release.yml
-printf 'WELC_PUBLIC_URL=http://192.0.2.10:8000\nEVENTHORIZON_VERSION=0.1.12\n' > .env
+printf 'WELC_PUBLIC_URL=http://192.0.2.10:8000\nEVENTHORIZON_VERSION=0.1.13\n' > .env
 docker compose -f docker-compose.release.yml up -d
 ```
 

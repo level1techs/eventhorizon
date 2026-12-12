@@ -120,6 +120,7 @@ READ_ONLY = fixed()
 KINDS = [
     # Step 1: audit policy, and the first-run backup.
     (r"^Set-AuditSubcategory \$sub", audit_subcategories),
+    (r"^Set-AuditSubcategory '([^']+)'", group(1)),  # the opt-in subcategory
     (r"auditpol\.exe'\) /set \('/subcategory:' \+ \$Subcategory\)", READ_ONLY),  # inside Set-AuditSubcategory
     (r"auditpol\.exe'\) /backup \('/file:' \+ \$auditBackup\)", fixed("auditpol-<date>.csv")),
     (r"CreateDirectory\(\$auditBackupDir\)", fixed("auditpol-<date>.csv")),

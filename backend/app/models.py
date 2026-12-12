@@ -92,6 +92,20 @@ class FindingPurgeRequest(BaseModel):
     dry_run: bool = False
 
 
+class EventPurgeRequest(BaseModel):
+    """A targeted event purge, for noise that is already stored.
+
+    ``event_id`` alone is a filter; ``source_computer`` and ``before`` may
+    narrow it.  Without ``event_id`` both are required, so a call can never
+    match the whole table.  ``before`` is an ISO-8601 event-time bound.
+    Default is a dry run: the destructive call has to say ``"dry_run": false``.
+    """
+    event_id: Optional[int] = Field(default=None, ge=1)
+    source_computer: Optional[str] = None
+    before: Optional[str] = None
+    dry_run: bool = True
+
+
 # --- Benign baseline rules --------------------------------------------------
 
 class BenignRuleCreate(BaseModel):

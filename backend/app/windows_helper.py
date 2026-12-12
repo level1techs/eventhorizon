@@ -73,11 +73,13 @@ BASELINE_AUDIT_SUBCATEGORIES = (
     "File System",
 )
 
-# Audited for failures only. Success auditing of Filtering Platform Connection
-# logs every permitted connection and port bind (events 5156 and 5158): about
-# 265,000 events an hour on one test workstation. Blocked connections (5157)
-# stay; Sysmon event 3 already records permitted connections with the process
-# that made them. A re-run turns success auditing off on hosts that had it.
+# Audited for failures only by default. Success auditing of Filtering Platform
+# Connection logs every permitted connection and port bind (events 5156 and
+# 5158): about 265,000 events an hour on one test workstation. Blocked
+# connections (5157) stay; Sysmon event 3 already records permitted
+# connections with the process that made them. A re-run turns success
+# auditing off on hosts that had it. -IncludeAllowedConnections opts back
+# into success auditing (high volume: every allowed connection).
 FAILURE_ONLY_AUDIT_SUBCATEGORIES = (
     "Filtering Platform Connection",
 )
@@ -1286,6 +1288,12 @@ foreach ($sub in @(%(baseline_audit_list)s)) {
 foreach ($sub in @(%(failure_only_audit_list)s)) {
     Set-AuditSubcategory $sub -FailureOnly
 }
+# Opt-in for operators who need every permitted connection: success auditing
+# of Filtering Platform Connection is the 5156/5158 firehose. The default
+# (failure only) keeps blocked connections (5157).
+if ($IncludeAllowedConnections) {
+    Set-AuditSubcategory 'Filtering Platform Connection'
+}
 
 # ---- Step 2: Command line in process creation events ----
 Write-Step 'Enabling command line capture in process creation events'
@@ -1593,13 +1601,20 @@ if (Test-NativeResult 'verify' 'auditpol /backup' $LASTEXITCODE) {
     } else {
         Write-Host '  Credential Validation audit: Success and Failure (verified via auditpol /backup)' -ForegroundColor DarkGray
     }
-    # Filtering Platform Connection: failures only (2). Matched by GUID, or by
-    # name where the GUID column differs; the subcategory is absent on some SKUs.
+    # Filtering Platform Connection: failures only (2) by default. Matched by
+    # GUID, or by name where the GUID column differs; the subcategory is absent
+    # on some SKUs. -IncludeAllowedConnections asks for success auditing too (3).
     $wfpRow = $auditRows |
         Where-Object { $_.'Subcategory GUID' -eq '{0CCE9226-69AE-11D9-BED3-505054503030}' -or $_.'Subcategory' -eq 'Filtering Platform Connection' } |
         Select-Object -First 1
     if ($null -eq $wfpRow) {
         Write-Host '  Filtering Platform Connection is not in the audit policy on this system; nothing to verify' -ForegroundColor DarkGray
+    } elseif ($IncludeAllowedConnections) {
+        if ([int]$wfpRow.'Setting Value' -ne 3) {
+            Add-Failure 'verify' ('Filtering Platform Connection Setting Value is ' + $wfpRow.'Setting Value' + ', expected 3 (Success and Failure; -IncludeAllowedConnections)')
+        } else {
+            Write-Host '  Filtering Platform Connection audit: Success and Failure (verified via auditpol /backup)' -ForegroundColor DarkGray
+        }
     } elseif ([int]$wfpRow.'Setting Value' -ne 2) {
         Add-Failure 'verify' ('Filtering Platform Connection Setting Value is ' + $wfpRow.'Setting Value' + ', expected 2 (Failure only)')
     } else {
@@ -1651,6 +1666,11 @@ _WEF_PARAM_HELP = r""".PARAMETER WefClientPfx
     wef-client.pfx next to this script. Its password is read only from
     wef-client.password next to the .pfx, never from a parameter: command
     lines and cmdlet parameters are logged."""
+
+_AUDIT_PARAM_HELP = r""".PARAMETER IncludeAllowedConnections
+    Also audit successful Filtering Platform connections (events 5156 and
+    5158), not only blocked ones (5157). High volume: this logs every
+    permitted connection and local port bind on the host."""
 
 # Before anything changes: find a usable token, or stop with exit code 3.
 _TOKEN_CHECK = r"""
@@ -3342,8 +3362,11 @@ def generate_windows_script(
         token_required = False
         exit_codes = "    Exit codes: 0 all steps OK, 1 a step failed."
         token_parts = {
-            "param_help": _WEF_PARAM_HELP,
-            "param_block": "    [string]$WefClientPfx = ''",
+            "param_help": _WEF_PARAM_HELP + "\n" + _AUDIT_PARAM_HELP,
+            "param_block": (
+                "    [string]$WefClientPfx = '',\n"
+                "    [switch]$IncludeAllowedConnections = $false"
+            ),
             "token_variables": (
                 "# Native WEF does not use the ingest token; the collector's WEF bridge has its own."
             ),
@@ -3357,8 +3380,11 @@ def generate_windows_script(
             "    (nothing was changed)."
         )
         token_parts = {
-            "param_help": _TOKEN_PARAM_HELP,
-            "param_block": "    [string]$IngestTokenFile = ''",
+            "param_help": _TOKEN_PARAM_HELP + "\n" + _AUDIT_PARAM_HELP,
+            "param_block": (
+                "    [string]$IngestTokenFile = '',\n"
+                "    [switch]$IncludeAllowedConnections = $false"
+            ),
             "token_variables": (
                 "$TokenRequired = " + ("$true" if token_required else "$false") + "\n"
                 "$TokenFile     = Join-Path $EhDir 'ingest.token'"
@@ -3406,6 +3432,7 @@ def get_instructions(forwarder: str = DEFAULT_FORWARDER, token_required: bool = 
         "Before running Sysmon the script checks the binary: a valid signature that chains to a Microsoft root, signer Microsoft Corporation, product Sysinternals Sysmon, version 15 or later. A copy that fails is replaced by one fresh download from Sysinternals, staged in %ProgramFiles%\\EventHorizon; offline hosts can place Sysmon64.exe in %ProgramFiles%\\Sysmon themselves.",
         "Two Sysmon profiles are served: 'standard' (byte-exact SwiftOnSecurity sysmon-config v74) and 'hardened' (standard plus LSASS process-access and raw-disk-read rules). Pick one with ?profile=hardened on the helper endpoint.",
         "The script is idempotent: a second run applies the config with -c instead of reinstalling Sysmon.",
+        "Filtering Platform Connection is audited for failures only by default: blocked connections (5157) without the 5156/5158 flood of every allowed connection. Pass -IncludeAllowedConnections to audit successes too; that is high volume.",
         "Every step is checked and the script exits non-zero if anything failed; the final line lists FAILED STEPS.",
     ]
     if token_required and forwarder != "wef":

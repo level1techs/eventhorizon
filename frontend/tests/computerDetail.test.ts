@@ -26,7 +26,7 @@ import router from '@/router'
 function eventRow(id: number, channel: string) {
   return {
     id,
-    source_computer: 'fwDT',
+    source_computer: 'test-host',
     channel,
     event_id: 0,
     provider_name: 'journald',
@@ -62,14 +62,14 @@ describe('computer page channel drill-down', () => {
     vi.clearAllMocks()
     api.getComputer.mockResolvedValue({
       id: 7,
-      hostname: 'fwDT',
+      hostname: 'test-host',
       os: 'linux',
       event_count: 113,
       events_24h: 10,
       enrollment_status: 'active',
     })
     api.getComputerEvents.mockResolvedValue({
-      computer: 'fwDT',
+      computer: 'test-host',
       items: [eventRow(3, 'session-3.scope')],
       total: 113,
       channel_bars: BARS,
@@ -84,15 +84,15 @@ describe('computer page channel drill-down', () => {
     expect(links).toHaveLength(2)
     expect(target(links[0].attributes('href'))).toEqual({
       path: '/events',
-      query: { computer: 'fwDT', channel_family: 'session-*.scope', grouped: '0' },
+      query: { computer: 'test-host', channel_family: 'session-*.scope', grouped: '0' },
     })
     expect(target(links[1].attributes('href'))).toEqual({
       path: '/events',
-      query: { computer: 'fwDT', channel: 'kernel', grouped: '0' },
+      query: { computer: 'test-host', channel: 'kernel', grouped: '0' },
     })
     expect(links[0].text()).toContain('14 channels')
     const all = wrapper.findAll('a').find((a) => a.text().includes('View all events for this machine'))
-    expect(target(all?.attributes('href')).query).toEqual({ computer: 'fwDT', grouped: '0' })
+    expect(target(all?.attributes('href')).query).toEqual({ computer: 'test-host', grouped: '0' })
     wrapper.unmount()
   })
 
@@ -114,15 +114,15 @@ describe('computer page channel drill-down', () => {
     const wrapper = await mountPage()
     await wrapper.find('select').setValue('c:kernel')
     await flushPromises()
-    expect(api.getEvents).toHaveBeenCalledWith({ source_computer: 'fwDT', channel: 'kernel', limit: 50 })
+    expect(api.getEvents).toHaveBeenCalledWith({ source_computer: 'test-host', channel: 'kernel', limit: 50 })
     expect(wrapper.find('tbody').text()).toContain('kernel line 9')
     const open = wrapper.findAll('a').find((a) => a.text().includes('Open filtered log'))
-    expect(target(open?.attributes('href')).query).toEqual({ computer: 'fwDT', channel: 'kernel', grouped: '0' })
+    expect(target(open?.attributes('href')).query).toEqual({ computer: 'test-host', channel: 'kernel', grouped: '0' })
 
     await wrapper.find('select').setValue('f:session-*.scope')
     await flushPromises()
     expect(api.getEvents).toHaveBeenLastCalledWith({
-      source_computer: 'fwDT',
+      source_computer: 'test-host',
       channel_family: 'session-*.scope',
       limit: 50,
     })

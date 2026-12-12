@@ -130,7 +130,9 @@ auditpol /set /subcategory:"File System" /success:enable /failure:enable
 auditpol /set /subcategory:"Registry" /success:enable /failure:enable
 auditpol /set /subcategory:"Removable Storage" /success:enable /failure:enable
 # Failures only: success auditing logs every permitted connection and port
-# bind (5156, 5158), and Sysmon event 3 already records them.
+# bind (5156, 5158), and Sysmon event 3 already records them. The generated
+# script takes -IncludeAllowedConnections if you need successes too (high
+# volume: every allowed connection).
 # May be unavailable on some editions; an error on this line is harmless:
 auditpol /set /subcategory:"Filtering Platform Connection" /success:disable /failure:enable
 
@@ -148,6 +150,8 @@ auditpol /set /subcategory:"System Integrity" /success:enable /failure:enable`
 const cmdlineAudit = `# 4688 has no command line until this is set:
 New-ItemProperty -Path "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\Audit" \`
   -Name ProcessCreationIncludeCmdLine_Enabled -Value 1 -PropertyType DWord -Force`
+
+const wfpRemediation = `auditpol /set /subcategory:"Filtering Platform Connection" /success:disable /failure:enable`
 
 const auditVerify = `auditpol /get /category:"Account Logon"
 auditpol /get /category:"Account Management"
@@ -1102,6 +1106,25 @@ watch(forwarder, (value) => {
               {{ copiedKey === 'audit-baseline' ? 'Copied!' : 'Copy' }}
             </button>
           </div>
+        </div>
+
+        <div>
+          <span class="eyebrow-label">Existing hosts: stop 5156 noise</span>
+          <p style="margin: 6px 0">
+            A host configured by an older helper may still audit every allowed connection
+            (5156) and port bind (5158). Keep blocked connections (5157) but stop the flood:
+          </p>
+          <div class="copy-row">
+            <pre class="code-block">{{ wfpRemediation }}</pre>
+            <button class="btn btn-sm" @click="copyText(wfpRemediation, 'audit-wfp')">
+              {{ copiedKey === 'audit-wfp' ? 'Copied!' : 'Copy' }}
+            </button>
+          </div>
+          <p class="muted" style="margin: 6px 0 0">
+            This stops new events. Rows already stored stay until purged; the collector's
+            <code class="mono">POST /api/v1/events/purge</code> endpoint removes them
+            (see docs/CONFIGURATION.md).
+          </p>
         </div>
 
         <div>

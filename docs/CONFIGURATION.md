@@ -30,7 +30,7 @@ changed. `docker compose restart` does not apply the change.
 | `WELC_CORS_ORIGINS` | empty | Comma-separated origins allowed to call the API from other sites. Empty means same-origin only (no CORS headers). `*` allows any origin but disables credentialed CORS (browsers forbid combining them); set explicit origins to allow credentials. |
 | `WELC_API_DOCS` | `false` | Serve the interactive API docs at `/docs`, `/redoc` and `/openapi.json`. They are public when enabled. |
 | `WELC_FORWARDED_ALLOW_IPS` | `127.0.0.1` | Peers whose `X-Forwarded-For` / `X-Forwarded-Proto` headers are trusted: comma-separated addresses or CIDR ranges, or `*` for any. See "Behind a reverse proxy". |
-| `WELC_VERSION` | `0.1.0` | Version string reported by `/api/v1`, `GET /api/v1/config` and, to signed-in callers, `/api/v1/health`. Usually left alone. |
+| `WELC_VERSION` | `0.1.13` | Version string reported by `/api/v1`, `GET /api/v1/config` and, to signed-in callers, `/api/v1/health`. Usually left alone. |
 
 ### Identity
 
@@ -244,6 +244,46 @@ and overrides the environment values, across restarts, until it is cleared
 with an empty string. `GET /api/v1/config` reports the effective values,
 `retention.source` (`gui` or `env`) and the environment values in
 `retention.defaults`.
+
+#### Purging one noisy event type
+
+`POST /api/v1/events/purge` deletes events by content and time, for noise
+that is already stored and that retention would otherwise keep. The body is
+`{"event_id": 5156, "source_computer": "HOST", "before": "2026-12-12T00:00:00Z", "dry_run": true}`.
+`source_computer` and `before` narrow the filter when `event_id` is present;
+without `event_id` both are required. An empty filter is refused, so a call
+can never match the whole table. `before` is an ISO-8601 time compared with
+the event's own time, not the collector's receive time.
+
+`dry_run` defaults to **true**; pass `false` to delete. The response is
+`{"matched": N, "deleted": N, "dry_run": bool, "held": N, "truncated": bool}`.
+Events behind `open` or `acknowledged` findings are held and counted in
+`held`. At most 500,000 rows are deleted per call; `truncated: true` means
+more deletable matches remain, so repeat the call. Deletes run in chunks with
+pauses, like retention, so ingest keeps working.
+
+Example: remove the Windows Filtering Platform permitted-connection noise
+(event 5156) that an older helper version enabled for one host, up to a
+cutoff. Dry-run first, then repeat with `"dry_run": false`:
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/api/v1/events/purge \
+  -H "Authorization: Bearer $WELC_ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"event_id": 5156, "source_computer": "DESKTOP-ABC123", "before": "2026-12-12T00:00:00Z", "dry_run": true}'
+```
+
+This endpoint removes stored rows only; it cannot stop new ones. On a host
+that still audits successful Filtering Platform connections, turn success
+auditing off first (failures only, which keeps blocked connections, event
+5157):
+
+```powershell
+auditpol /set /subcategory:"Filtering Platform Connection" /success:disable /failure:enable
+```
+
+`docs/WINDOWS-AUDIT-POLICY.md` covers the audit-policy side, including how to
+opt back into success auditing with `-IncludeAllowedConnections`.
 
 ### Noise and duplicates
 

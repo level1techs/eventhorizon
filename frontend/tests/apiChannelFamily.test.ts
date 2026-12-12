@@ -44,7 +44,7 @@ describe('channel families in the API client', () => {
 
   it('sends channel_family on the event list and the grouped view', async () => {
     const urls = answer({ items: [], total: 0, groups: [] })
-    await getEvents({ source_computer: 'fwDT', channel_family: 'session-*.scope' })
+    await getEvents({ source_computer: 'test-host', channel_family: 'session-*.scope' })
     await getEventGroups({ channel_family: 'session-*.scope' })
     expect(urls).toHaveLength(2)
     for (const url of urls) {

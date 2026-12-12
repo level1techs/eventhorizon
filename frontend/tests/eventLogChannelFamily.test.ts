@@ -61,7 +61,7 @@ const CHANNELS = {
 function eventRow(id: number) {
   return {
     id,
-    source_computer: 'fwDT',
+    source_computer: 'test-host',
     channel: 'session-3.scope',
     event_id: 0,
     provider_name: 'journald',
@@ -112,7 +112,7 @@ function lastListFilters() {
   return api.getEvents.mock.calls[api.getEvents.mock.calls.length - 1][0]
 }
 
-const FAMILY_LINK = '/events?computer=fwDT&channel_family=session-*.scope&grouped=0'
+const FAMILY_LINK = '/events?computer=test-host&channel_family=session-*.scope&grouped=0'
 
 describe('Event Log channel families', () => {
   beforeEach(() => {
@@ -128,7 +128,7 @@ describe('Event Log channel families', () => {
 
   it('sends channel_family from a deep link and shows the family', async () => {
     const wrapper = await open(FAMILY_LINK)
-    expect(lastListFilters()).toMatchObject({ source_computer: 'fwDT', channel_family: 'session-*.scope' })
+    expect(lastListFilters()).toMatchObject({ source_computer: 'test-host', channel_family: 'session-*.scope' })
     expect(lastListFilters().channel).toBeUndefined()
     const select = wrapper.find('#f-channel').element as HTMLSelectElement
     expect(select.value).toBe('f:session-*.scope')
@@ -173,7 +173,7 @@ describe('Event Log channel families', () => {
 
   it('keeps a later deep link to an unlisted family selectable', async () => {
     const wrapper = await open(FAMILY_LINK)
-    await router.push('/events?computer=fwDT&channel_family=container-*.scope&grouped=0')
+    await router.push('/events?computer=test-host&channel_family=container-*.scope&grouped=0')
     await flushPromises()
     const select = wrapper.find('#f-channel').element as HTMLSelectElement
     expect(select.value).toBe('f:container-*.scope')
@@ -183,9 +183,9 @@ describe('Event Log channel families', () => {
   })
 
   it('sends the family to the grouped view and its member lists', async () => {
-    const wrapper = await open('/events?computer=fwDT&channel_family=session-*.scope&grouped=1')
+    const wrapper = await open('/events?computer=test-host&channel_family=session-*.scope&grouped=1')
     expect(api.getEventGroups).toHaveBeenCalledWith(
-      expect.objectContaining({ source_computer: 'fwDT', channel_family: 'session-*.scope' }),
+      expect.objectContaining({ source_computer: 'test-host', channel_family: 'session-*.scope' }),
     )
     await wrapper.find('.group-row .event-card-head').trigger('click')
     await flushPromises()
