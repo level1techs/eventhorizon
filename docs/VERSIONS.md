@@ -30,23 +30,41 @@ Each image gets the release version (`X.Y.Z`), the major/minor series (`X.Y`),
 tag together; `EVENTHORIZON_VERSION` in `docker-compose.release.yml` selects it.
 `docs/DISTRIBUTION.md` covers tags, digests, visibility and upgrades.
 
-### Published images (v0.1.13)
+### Published images (v0.1.14)
 
-`v0.1.13` was published on 2026-12-12. These digest references are immutable;
-`docker-compose.release.pinned.yml` uses them. Re-resolve them from the
-workflow's job summary rather than copying a tag, and record each release here.
+`v0.1.14` was published on 2026-12-12 by the release workflow (run 49035906635,
+success). These digest references are immutable; `docker-compose.release.pinned.yml`
+uses them. Re-resolve them from the workflow's job summary rather than copying a
+tag, and record each release here.
+
+| Image | Digest reference |
+| --- | --- |
+| Collector | `ghcr.io/level1techs/eventhorizon@sha256:c7f5c21414aeac1b74c59a7a838fed62a194eee3947eac2e84a6661bea752a01` |
+| Bridge | not recorded: the package still denies anonymous access (see below) |
+| OpenWEC wrapper | not recorded: the package still denies anonymous access (see below) |
+
+GHCR visibility was checked on 2026-12-12, after the release. The collector
+package is **public**: a host with no Docker credentials (no `~/.docker/config.json`,
+no credential helper) pulled both the tag and the digest above anonymously.
+`eventhorizon-bridge` and `eventhorizon-openwec` are still **private**: an
+anonymous `docker pull` of either returns `unauthorized`, GHCR issues no
+anonymous pull token for them, and their package pages return 404. Their digests
+therefore cannot be resolved, and `docker-compose.release.pinned.yml` still pins
+v0.1.13 until all three can be recorded together. Set each package to public
+(package settings, "Danger Zone") or authenticate consumers with a token that has
+`read:packages`; `docs/DISTRIBUTION.md`, "GHCR visibility and authentication",
+has the steps.
+
+### Published images (v0.1.13) - previous release
+
+The v0.1.13 digests remain valid and immutable; they are kept here for anyone
+pinned to that release.
 
 | Image | Digest reference |
 | --- | --- |
 | Collector | `ghcr.io/level1techs/eventhorizon@sha256:3458230350338d84140b6ef418f750a265fcac5b0b2f89a156eb58ff2a805e69` |
 | Bridge | `ghcr.io/level1techs/eventhorizon-bridge@sha256:83d9fed70e364946dc39dbb28738e8cb267977b0e0cb47b905f23dea411cb333` |
 | OpenWEC wrapper | `ghcr.io/level1techs/eventhorizon-openwec@sha256:0ad027911d951dadfc5b1207cb1c6e611695f1762f6fb2eec9ad537f99cde694` |
-
-On 2026-12-12 the three GHCR packages were still **private**: an anonymous
-`docker pull` of each digest returned `unauthorized`. Either set each package
-to public (package settings, "Danger Zone") or authenticate consumers with a
-token that has `read:packages`. `docs/DISTRIBUTION.md`, "GHCR visibility and
-authentication", has the steps.
 
 The OpenWEC wrapper does not build upstream OpenWEC. It starts from the digest
 below and copies three files into it. The wrapper therefore has the same

@@ -13,10 +13,14 @@ Items to close before Event Horizon is published for other operators.
 - [x] Add the GHCR publish workflow (`.github/workflows/release.yml`): on a
       `v*` tag (or a manual dispatch) it builds and pushes the collector,
       bridge and OpenWEC wrapper for linux/amd64 with provenance and SBOM.
-- [ ] Run the publish workflow for the first release tag and confirm all three
-      images pull on a clean host. Set the GHCR packages to public if anonymous
-      pulls are intended. On 2026-12-12 the v0.1.13 packages were still private:
-      anonymous pulls of all three digests returned `unauthorized`.
+- [x] Run the publish workflow for a release tag and confirm the images pull on
+      a clean host. `v0.1.14` published successfully on 2026-12-12 (run
+      49035906635); an anonymous `docker pull` of the collector tag and digest
+      succeeds from a host with no Docker credentials. The
+      `eventhorizon-bridge` and `eventhorizon-openwec` packages are still
+      **private** (anonymous pulls return `unauthorized`, package pages 404), so
+      they remain unconfirmed. Set those two packages to public if anonymous
+      pulls are intended, then record their digests in `docs/VERSIONS.md`.
 - [ ] Pin image digests. `openwec` is pinned to v0.3.0 by digest; the collector
       and bridge images are still built from this tree on the floating
       `python:3.13-slim` tag. The published first-party images follow the

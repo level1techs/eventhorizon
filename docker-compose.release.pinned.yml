@@ -1,5 +1,9 @@
 # Digest-pinned Event Horizon release stack: regenerate per release.
 #
+# Still pinned to v0.1.13: the v0.1.14 bridge and OpenWEC wrapper packages are
+# private, so their digests cannot be resolved yet. Regenerate all three lines
+# together once they are public (see docs/VERSIONS.md, "Published images").
+#
 # This file is a copy of docker-compose.release.yml with each image: line
 # replaced by the immutable digest published by the release workflow.  Do not
 # edit it by hand between releases: copy the release file, substitute the three
