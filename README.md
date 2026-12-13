@@ -229,8 +229,6 @@ working name.
 | Document | What it covers |
 | --- | --- |
 | `docs/DISTRIBUTION.md` | Published images, tags and digests, pull-only deployment, upgrades and volume backups |
-| `docs/HOWTO-UBUNTU.md` | Step-by-step Ubuntu 24.04 deployment: host prep, `.env`, verification and Windows onboarding |
-| `docs/HOWTO-LOCAL-MODEL.md` | A local llama.cpp model on one small GPU: Qwen3.5-9B on an Intel Arc Pro B50 |
 | `docs/NEW-HOST.md` | New-host checklist: requirements, first run, certificates, ingest auth, upgrades, backup, troubleshooting |
 | `docs/LOCAL-LLM.md` | Running a small local GPU model: llama.cpp, vLLM, Ollama, networking and prompt caps |
 | `docs/CONFIGURATION.md` | Every setting, auth and TLS modes, the API, upgrades and rollback |
