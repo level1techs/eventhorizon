@@ -130,7 +130,9 @@ ids, given by their shape such as `session-*.scope`, where `*` stands for
 those parts and is not a wildcard, or by any member's name; `GET
 /events/channels` lists the families), `event_id`, `level` (accepts both the
 numeric Windows codes 1-5 and string values like `info`/`warning`),
-`search`/`q`, and a `from`/`to` event-time window. The bounds accept any ISO-8601 form
+`search`/`q`, and a `from`/`to` event-time window. `computer` is an alias for
+`source_computer` (the Event Log's deep links and bookmarks use it); when
+both are given, `source_computer` wins. The bounds accept any ISO-8601 form
 (with `Z`, an offset, or none, which means UTC) and are compared with the
 normalized `ts_utc`; a bound that is not a time is a 400.
 
@@ -158,6 +160,14 @@ mode a group's members keep that window, up to the grouped view's 7 days.
 )
 async def list_events(
     source_computer: str = Query(None, description="Filter by source computer"),
+    computer: str = Query(
+        None,
+        description=(
+            "Filter by source computer (alias for source_computer; the Event "
+            "Log's deep links use this spelling). source_computer wins when "
+            "both are given."
+        ),
+    ),
     channel: str = Query(None, description="Filter by channel"),
     channel_family: str = Query(None, description="Filter by a channel family: a shape such as session-*.scope"),
     event_id: int = Query(None, description="Filter by event ID"),
@@ -204,6 +214,8 @@ async def list_events(
             start_time = from_
         if end_time is None:
             end_time = to
+        if source_computer is None:
+            source_computer = computer
         if page_size == 50 and limit is not None:
             page_size = limit
         if page == 1 and offset is not None:
