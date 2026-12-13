@@ -1,9 +1,10 @@
 # Forwarding events to Event Horizon
 
-The Windows Helper offers five forwarders. The selector is not cosmetic: the
-`forwarder` query parameter changes both the rendered step list and the
-generated PowerShell script, and the API echoes the effective forwarder it
-used.
+The Windows Helper offers five forwarders. Native WEF is the default: it is
+agentless, because Windows' built-in Event Forwarding does the work, so no
+third-party agent is installed. The selector is not cosmetic: the `forwarder`
+query parameter changes both the rendered step list and the generated
+PowerShell script, and the API echoes the effective forwarder it used.
 
 ```
 GET /api/v1/helper/windows?forwarder=<id>&profile=<standard|hardened>
@@ -11,20 +12,29 @@ GET /api/v1/helper/windows?forwarder=<id>&profile=<standard|hardened>
 
 | id | Display name | Extra software | Auth support | Transport |
 |----|--------------|----------------|--------------|-----------|
+| `wef` | native WEF (default) | OpenWEC sidecar (collector-side) | handled by the sidecar bridge | WEF/WinRM to `:5986`, relayed to ingest |
 | `powershell` | PowerShell (built-in) | none | `Authorization: Bearer` | HTTP/JSON to `/api/v1/events/ingest` (HTTPS when the collector is behind TLS) |
 | `winlogbeat` | Winlogbeat | Winlogbeat 8.x | `Authorization: Bearer` header | Elasticsearch `_bulk` to `/api/v1/events/_bulk` |
 | `nxlog` | nxlog | nxlog CE 4.x/5.x | `AddHeader Authorization: Bearer` | HTTP/JSON to `/api/v1/events/ingest` |
 | `fluentbit` | Fluent Bit | Fluent Bit Windows zip | `Header Authorization Bearer` | HTTP/JSON to `/api/v1/events/ingest` |
-| `wef` | native WEF | OpenWEC sidecar (collector-side) | handled by the sidecar bridge | WEF/WinRM to `:5986`, relayed to ingest |
+
+| Forwarder | Agent on Windows? | Needs OpenWEC sidecar? | Best for |
+| --- | --- | --- | --- |
+| **Native WEF (default)** | none (built-in) | yes | always-on machines |
+| PowerShell | none, but a scheduled task | no | quick tests / small setups |
+| nxlog | yes | no | mixed environments |
+| Fluent Bit | yes | no | existing Fluent pipelines |
+| Winlogbeat | yes | no | Elastic shops |
 
 Native WEF is the evidence-grade path: Windows keeps a bookmark per
 subscription and resumes from it, so a busy channel is not cut short (events
-that a full log overwrites before they are read are still lost). The
+that a full log overwrites before they are read are still lost). It requires
+the OpenWEC sidecar on the collector; it does not work without it. The
 PowerShell forwarder is the zero-dependency option but is not lossless: each
 five-minute run reads at most the newest 500 events per channel.
 
-Unknown `forwarder` values fall back to `powershell`; the response's
-`forwarder` field is the effective value.
+Unknown `forwarder` values fall back to `wef`; the response's `forwarder` field
+is the effective value.
 
 The Winlogbeat, nxlog and Fluent Bit configurations have not been tested on a
 Windows host yet; confirm that events arrive after setup. They also carry no

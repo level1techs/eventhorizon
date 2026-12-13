@@ -34,9 +34,12 @@ SYSMON_PROFILES = ("standard", "hardened")
 DEFAULT_COLLECTOR_PORT = "8000"
 
 # Forwarders the helper can generate a working configuration for.  The order is
-# the order the UI offers them: the zero-dependency built-in first, then agents.
-FORWARDERS = ("powershell", "winlogbeat", "nxlog", "fluentbit", "wef")
-DEFAULT_FORWARDER = "powershell"
+# the order the UI offers them: the agentless built-in WEF path first, then the
+# in-box PowerShell shipper and the third-party agents.
+FORWARDERS = ("wef", "powershell", "winlogbeat", "nxlog", "fluentbit")
+# Native WEF is the default because it is agentless: Windows' built-in Event
+# Forwarding sends the events, so no third-party agent is installed.
+DEFAULT_FORWARDER = "wef"
 FORWARDER_NAMES = {
     "powershell": "PowerShell (built-in)",
     "winlogbeat": "Winlogbeat",
@@ -3049,11 +3052,13 @@ def get_forwarder_step(
             "array to /api/v1/events/ingest. A scheduled task runs it at startup as SYSTEM."
         ),
         "wef": (
-            "Native Windows Event Forwarding uses the OpenWEC sidecar: each machine gets "
-            "its own client certificate signed by the collector CA, trusts that CA, enables "
-            "WinRM, and points its SubscriptionManager policy at the sidecar's HTTPS "
-            "endpoint with IssuerCA set. The sidecar relays received events to the normal "
-            "ingest endpoint, so no third-party agent runs on the endpoint."
+            "Native Windows Event Forwarding is the default: it is agentless, because "
+            "Windows' built-in Event Forwarding sends the events, so no third-party agent is "
+            "installed. The script only configures Sysmon, audit policy, logging and the "
+            "subscription. It uses the OpenWEC sidecar: each machine gets its own client "
+            "certificate signed by the collector CA, trusts that CA, enables WinRM, and points "
+            "its SubscriptionManager policy at the sidecar's HTTPS endpoint with IssuerCA set. "
+            "The sidecar relays received events to the normal ingest endpoint."
         ),
         "winlogbeat": (
             "Winlogbeat ships Windows channels over the Elasticsearch bulk protocol. Event "
@@ -3467,8 +3472,8 @@ def get_instructions(forwarder: str = DEFAULT_FORWARDER, token_required: bool = 
             "The script registers a scheduled task named fluent-bit that starts it at boot as SYSTEM (the winlog input needs that privilege to read the Security channel), with no execution time limit, runs allowed on battery and a restart after a failure. A running fluent-bit task is stopped before the task is registered again.",
         ],
         "wef": [
-            "Forwarding prerequisite: the OpenWEC sidecar container must be running on the collector and publishing port 5986 (docker compose service 'openwec').",
-            "OpenWEC authenticates WEF clients with mutual TLS. In Windows Helper -> WEF, enter this machine's FQDN, download the .pfx and its one-time password, and save them next to the setup script as wef-client.pfx and wef-client.password. The script fails cleanly if the certificate is missing.",
+            "Forwarding prerequisite (before you run the script): the OpenWEC sidecar container must be running on the collector and publishing port 5986 (docker compose service 'openwec'). Native WEF does not work without it.",
+            "Also before you run the script: OpenWEC authenticates WEF clients with mutual TLS. In Windows Helper -> WEF, enter this machine's FQDN, download the .pfx and its one-time password, and save them next to the setup script as wef-client.pfx and wef-client.password. The script fails cleanly if the certificate is missing.",
             "The script imports the PFX into LocalMachine\\My, asserts the certificate has a private key, then deletes the .pfx and password files. It grants NETWORK SERVICE read access to the private key. Nothing selects the certificate explicitly: Windows uses the machine certificate issued by the CA that the SubscriptionManager value names in IssuerCA. A later run without the files uses the installed certificate if it chains to this collector's CA, and warns when it expires within 30 days.",
             "The script carries the collector CA's SHA-1 and SHA-256 from the moment it is generated. It trusts that CA in LocalMachine\\Root (refusing a downloaded CA whose fingerprints differ), enables WinRM, runs wecutil qc, and sets the SubscriptionManager policy to Server=https://<collector>:5986/wsman/SubscriptionManager/WEC,Refresh=60,IssuerCA=<CA SHA-1>. After a CA rotation, generate a new script.",
             "The script restarts WinRM and Wecsvc and asserts Wecsvc is running, since both processes cache client and policy state.",

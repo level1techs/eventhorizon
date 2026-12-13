@@ -22,9 +22,10 @@ import { ingestTokenView } from '@/utils/ingestToken'
 const computers = ref<ComputerResponse[]>([])
 const selectedComputer = ref('')
 const sysmonProfile = ref<'standard' | 'hardened'>('standard')
-// PowerShell is the zero-dependency path, so it is the default: the page works
-// on a fresh collector without asking the operator to install an agent first.
-const forwarder = ref<WindowsForwarder>('powershell')
+// Native WEF is the default because it is agentless: Windows' built-in Event
+// Forwarding sends the events, so no third-party agent is installed on the
+// machine. The other options install an agent instead.
+const forwarder = ref<WindowsForwarder>('wef')
 
 // Short labels shown in the selector, plus the one-line description rendered
 // underneath it. Keep these in the same order the backend advertises.
@@ -33,6 +34,12 @@ const forwarderOptions: Array<{
   label: string
   description: string
 }> = [
+  {
+    value: 'wef',
+    label: 'Native WEF — default, no agent',
+    description:
+      "Windows' built-in Event Forwarding: no agent to install. The script configures Sysmon, audit policy, logging and the subscription; the collector's OpenWEC sidecar receives the events.",
+  },
   {
     value: 'powershell',
     label: 'PowerShell (built-in) — no agent',
@@ -52,11 +59,6 @@ const forwarderOptions: Array<{
     value: 'fluentbit',
     label: 'Fluent Bit — lightweight agent',
     description: 'Fluent Bit reads the channels with its winlog input and posts JSON arrays.',
-  },
-  {
-    value: 'wef',
-    label: 'Native WEF — no agent',
-    description: 'Native Windows Event Forwarding: no agent, but the collector CA must be trusted on this host.',
   },
 ]
 
@@ -690,8 +692,12 @@ watch(forwarder, (value) => {
           <h2>Set up this machine</h2>
           <p class="muted" style="margin: 6px 0 0; max-width: 78ch">
             One script configures Sysmon, audit policy, PowerShell logging and the selected
-            forwarder. <strong>NOTE:</strong> This assumes the computer and the event collector are
-            always connected — either on the same LAN, or via a VPN technology like WireGuard,
+            forwarder. <strong>Native WEF is the default because it is agentless:</strong> Windows'
+            built-in Event Forwarding sends the events, so no third-party agent is installed on the
+            machine. For WEF the script only configures Sysmon, audit policy, logging and the
+            subscription, and the collector's OpenWEC sidecar receives the forwarded events.
+            <strong>NOTE:</strong> This assumes the computer and the event collector are always
+            connected — either on the same LAN, or via a VPN technology like WireGuard,
             Tailscale, Pangolin, etc.
           </p>
           <div class="alert alert-info" style="margin: 10px 0 0; max-width: 78ch">
@@ -710,6 +716,10 @@ watch(forwarder, (value) => {
                 {{ opt.label }}
               </option>
             </select>
+            <p class="forwarder-default-note">
+              <strong>Native WEF is the default</strong> — no agent required. The other options
+              install a third-party forwarder instead.
+            </p>
             <p class="muted field-hint">{{ currentForwarder.description }}</p>
             <p v-if="forwarderPrerequisite" class="prereq">
               <strong>Before you run:</strong> {{ forwarderPrerequisite.text }}
@@ -733,12 +743,14 @@ watch(forwarder, (value) => {
              script consumes both from the folder it is run in. -->
         <div v-if="forwarder === 'wef'" class="wef-cert-card">
           <div class="wef-cert-head">
-            <span class="eyebrow-label">WEF certificate</span>
+            <span class="eyebrow-label">WEF certificate — do this before you run the script</span>
             <h3 class="wef-cert-title">Issue this machine's client certificate</h3>
             <p class="muted field-hint" style="margin: 4px 0 0">
-              OpenWEC authenticates WEF clients with mutual TLS. Each machine needs its own
-              certificate signed by this collector's CA, or the handshake fails with
-              <code class="mono">NoCertificatesPresented</code>.
+              Native WEF is the default because it is agentless, but OpenWEC authenticates WEF
+              clients with mutual TLS. Each machine needs its own certificate signed by this
+              collector's CA, or the handshake fails with
+              <code class="mono">NoCertificatesPresented</code>. Issue it first, then download the
+              setup script.
             </p>
           </div>
 
@@ -797,7 +809,7 @@ watch(forwarder, (value) => {
           </div>
 
           <ol class="wef-steps">
-            <li>Download the <code class="mono">.pfx</code> above.</li>
+            <li>Download the <code class="mono">.pfx</code> above — this comes before running the script.</li>
             <li>Save the password as <code class="mono">wef-client.password</code> next to it.</li>
             <li>Download the setup script.</li>
             <li>
@@ -1422,6 +1434,12 @@ watch(forwarder, (value) => {
 
 <style scoped>
 .field-hint {
+  margin: 6px 0 0;
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+.forwarder-default-note {
   margin: 6px 0 0;
   font-size: 0.75rem;
   line-height: 1.35;

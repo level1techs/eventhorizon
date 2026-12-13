@@ -59,7 +59,17 @@ Every helper response reports `token_required`, whether this collector requires 
 
 The Linux helper is distro-aware: Debian/Ubuntu hosts get journald + snoopy + the shipper, while Arch/CachyOS/Fedora and other systemd distros automatically use journald-only mode. See `docs/LINUX-HELPER.md` for the distro matrix, preflight/rollback behaviour, snoopy limitations, uninstall, and troubleshooting.
 
-Of the Windows forwarders, native WEF is the evidence-grade path. The built-in PowerShell forwarder needs no extra software but remains lossy: every five minutes it reads at most the newest 500 events per channel, so a busier channel loses the older ones. See `docs/INGEST-FORWARDERS.md`.
+The Windows Helper's default forwarder is native WEF: it is agentless, because Windows' built-in Event Forwarding sends the events, so no third-party agent is installed. It is also the evidence-grade path: Windows keeps a per-subscription bookmark, so a busy channel is not cut short. It requires the collector's OpenWEC sidecar, which receives the WEF traffic on port 5986; native WEF does not work without it. The built-in PowerShell forwarder needs no extra software or sidecar but remains lossy: every five minutes it reads at most the newest 500 events per channel, so a busier channel loses the older ones. The other options (nxlog, Fluent Bit, Winlogbeat) install a third-party agent and post directly to the ingest endpoint.
+
+| Forwarder | Agent on Windows? | Needs OpenWEC sidecar? | Best for |
+| --- | --- | --- | --- |
+| **Native WEF (default)** | none (built-in) | yes | always-on machines |
+| PowerShell | none, but a scheduled task | no | quick tests / small setups |
+| nxlog | yes | no | mixed environments |
+| Fluent Bit | yes | no | existing Fluent pipelines |
+| Winlogbeat | yes | no | Elastic shops |
+
+See `docs/INGEST-FORWARDERS.md`.
 
 **Upgrading hosts onboarded by earlier helper scripts:** earlier Windows setup scripts and their scheduled forwarder carried the ingest token in their text, which Windows PowerShell writes to the PowerShell/Operational log, and the forwarders shipped those log entries to the collector; the Linux verification passed the token on command lines, which snoopy logs. First run the new scripts on every host (the Windows script also removes the old forwarder and its files from `%ProgramData%\EventHorizon`). Then rotate the ingest token: set a new `WELC_INGEST_TOKEN`, apply it with `docker compose -f docker-compose.release.yml up -d` (which recreates the collector and the bridge, since both take the token), and give each host the new token: a new `ingest.token` for the Windows and laptop scripts (run them again with it), a newly downloaded script for Linux. Native WEF hosts need nothing. Copies of the old token can remain in endpoint logs and in events already stored; rotating is what makes them useless.
 

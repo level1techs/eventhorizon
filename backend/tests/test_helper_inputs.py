@@ -272,9 +272,14 @@ class HelperEndpointsTest(unittest.TestCase):
         settings.wef_hostname = ""
         settings.ingest_token = "bad'token"
         for path in self.ALL_PATHS:
-            response = self.get(path)
+            # The Windows default is native WEF, which never uses the ingest
+            # token; ask for an agent forwarder to exercise the token check.
+            params = {"forwarder": "powershell"} if path == self.PATHS[0] else {}
+            response = self.get(path, **params)
             self.assertEqual(response.status_code, 409, path)
             self.assertIn("ingest token", response.json()["detail"], path)
+        # The default WEF script does not use the token, so it still renders.
+        self.assertEqual(self.get(self.PATHS[0]).status_code, 200)
 
 
 class EndpointConfigTest(unittest.TestCase):

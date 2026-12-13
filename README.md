@@ -48,11 +48,25 @@ from the web UI's Windows Helper or Linux Helper page:
 
 | Source | Runs on | Endpoint |
 | --- | --- | --- |
+| Native WEF (default), Windows' built-in Event Forwarding | Windows | WEF/WinRM `:5986`, relayed by OpenWEC |
 | PowerShell forwarder, built in, a scheduled task | Windows | `POST /api/v1/events/ingest` |
 | NXLog or Fluent Bit | Windows | `POST /api/v1/events/ingest` |
 | Winlogbeat | Windows | `POST /api/v1/events/_bulk` |
 | Laptop script, run when you start it | Windows | `POST /api/v1/events/ingest` |
 | Linux shipper, from journald | Linux | `POST /api/v1/events/ingest` |
+
+Native WEF is the Windows Helper's default forwarder because it is agentless:
+Windows' built-in Event Forwarding sends the events, so no third-party agent is
+installed. It requires the OpenWEC sidecar on the collector; the other options
+post directly to the collector with an agent or a scheduled script.
+
+| Forwarder | Agent on Windows? | Needs OpenWEC sidecar? | Best for |
+| --- | --- | --- | --- |
+| **Native WEF (default)** | none (built-in) | yes | always-on machines |
+| PowerShell | none, but a scheduled task | no | quick tests / small setups |
+| nxlog | yes | no | mixed environments |
+| Fluent Bit | yes | no | existing Fluent pipelines |
+| Winlogbeat | yes | no | Elastic shops |
 
 ## Prerequisites
 
@@ -193,7 +207,9 @@ is open, which is the recommended default for isolated Windows forwarders.
 
 The web UI's **Windows Helper** and **Linux Helper** pages generate the setup
 scripts, which are also served at `/api/v1/config/windows-helper` and
-`/api/v1/config/linux-helper`. The laptop script is at
+`/api/v1/config/linux-helper`. The Windows Helper defaults to native WEF
+(agentless); add `?forwarder=powershell|nxlog|fluentbit|winlogbeat` to generate
+another forwarder's script. The laptop script is at
 `/api/v1/config/laptop-script`, for signed-in admins only. Every script
 embeds `WELC_PUBLIC_URL`, and these endpoints answer 409 until it is set.
 

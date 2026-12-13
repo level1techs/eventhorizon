@@ -366,9 +366,27 @@ The same request without the header returns 401. The event and the
 version-specific wording are to be captured on a real Windows endpoint, not
 written from memory.]*
 
+Native WEF is the default forwarder: it is agentless, because Windows' built-in
+Event Forwarding sends the events, so no third-party agent is installed. It
+needs the collector's OpenWEC sidecar. The selector still offers the other
+paths:
+
+| Forwarder | Agent on Windows? | Needs OpenWEC sidecar? | Best for |
+| --- | --- | --- | --- |
+| **Native WEF (default)** | none (built-in) | yes | always-on machines |
+| PowerShell | none, but a scheduled task | no | quick tests / small setups |
+| nxlog | yes | no | mixed environments |
+| Fluent Bit | yes | no | existing Fluent pipelines |
+| Winlogbeat | yes | no | Elastic shops |
+
 The helper pages in the web UI generate the scripts, and each script embeds the
 collector address from `WELC_PUBLIC_URL`. In outline:
 
+- **Native WEF: issue the client certificate first.** In **Windows Helper**
+  with **Native WEF** selected (the default), enter the machine's FQDN and
+  download the `.pfx` and its one-time password before downloading the setup
+  script. Save them next to the script as `wef-client.pfx` and
+  `wef-client.password`; the script imports them.
 - **Install Sysmon and the audit policy via the Helper.** Open
   **Windows Helper**, download the script, and run it from an elevated
   PowerShell. It installs Sysmon with the bundled configuration, sets the audit
@@ -381,7 +399,8 @@ collector address from `WELC_PUBLIC_URL`. In outline:
 - **Point WEF at the collector.** In **Windows Helper → Native WEF**, enter the
   machine's FQDN, download the `.pfx` and its password, and run the script. It
   creates the subscription with `WELC_WEF_HOSTNAME` and presents the client
-  certificate issued by the collector CA.
+  certificate issued by the collector CA. Native WEF does not work without the
+  OpenWEC sidecar.
 
 The end-to-end proof is an event from that machine appearing under **Events** in
 the UI, and the machine showing as online under **Computers**.
