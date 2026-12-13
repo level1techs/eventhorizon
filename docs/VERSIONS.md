@@ -30,7 +30,31 @@ Each image gets the release version (`X.Y.Z`), the major/minor series (`X.Y`),
 tag together; `EVENTHORIZON_VERSION` in `docker-compose.release.yml` selects it.
 `docs/DISTRIBUTION.md` covers tags, digests, visibility and upgrades.
 
-### Published images (v0.1.14)
+### Published images (v0.1.15)
+
+`v0.1.15` was published on 2026-12-13 by the release workflow (run 49049835021,
+success). These digest references are immutable; `docker-compose.release.pinned.yml`
+uses them. Re-resolve them from the workflow's job summary rather than copying a
+tag, and record each release here.
+
+| Image | Digest reference |
+| --- | --- |
+| Collector | `ghcr.io/level1techs/eventhorizon@sha256:b7025a8103ca5f61ed291d8bf9aeb53a0e51664bcb6a8d271f2f902dbb461b75` |
+| Bridge | `ghcr.io/level1techs/eventhorizon-bridge@sha256:fb9176292255b7a9278fabe781dbdb8c38cad27b6de9b327593236690e2fcb18` |
+| OpenWEC wrapper | `ghcr.io/level1techs/eventhorizon-openwec@sha256:534854dff7b6709a46fa6e9f8452a2835af49b64c9daee844c5723cd5cea3597` |
+
+All three packages are **public**. On 2026-12-13, a host with no Docker
+credentials (an empty `DOCKER_CONFIG`, no `~/.docker/config.json`, no credential
+helper) pulled every v0.1.15 tag and digest anonymously. Every image carries
+`org.opencontainers.image.version=0.1.15` and
+`org.opencontainers.image.revision=117dc058f4dc1c6e397c946b6b514b0ed5af223b`,
+the v0.1.15 tag commit. A three-service consumer run of
+`docker-compose.release.yml` (host ports shifted to 18000 and 15986, isolated
+project and volumes) came up 3/3 healthy, reported version 0.1.15, returned 401
+for an anonymous `GET /api/v1/config`, and passed `openssl s_client -verify_ip
+127.0.0.1` against the WEF listener on 15986 (`Verify return code: 0 (ok)`).
+
+### Published images (v0.1.14) - previous release
 
 `v0.1.14` was published on 2026-12-12 by the release workflow (run 49035906635,
 success). These digest references are immutable; `docker-compose.release.pinned.yml`
