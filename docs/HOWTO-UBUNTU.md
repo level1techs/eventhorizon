@@ -357,56 +357,68 @@ The same request without the header returns 401. The event and the
 
 ## 8. Windows client setup
 
-<!-- SCREENSHOTS: three images at 1600x900, Windows 11, cropped to the relevant
-     dialog. (1) Windows Helper page with the Windows agentless (native WEF)
-     option selected. (2) PowerShell
-     running the generated setup script. (3) Event Viewer showing forwarded events
-     under Forwarded Events. -->
+Windows agentless (native WEF) is the default forwarder. Windows' built-in
+Event Forwarding sends the events, so no agent is installed; the collector's
+OpenWEC sidecar receives them, and each machine presents its own client
+certificate signed by the collector CA. The other forwarders (PowerShell,
+nxlog, Fluent Bit, Winlogbeat) are covered in
+[`INGEST-FORWARDERS.md`](INGEST-FORWARDERS.md).
 
-*[Placeholder: this section is intentionally a skeleton. The screenshots and any
-version-specific wording are to be captured on a real Windows endpoint, not
-written from memory.]*
+1. **Open the Helper and sign in.** Browse to
+   `http://<collector>:8000/helper/windows` and paste the admin token
+   ([section 6](#the-admin-token-and-first-login)). Keep **Windows Agentless
+   (native WEF) — default** and the **Standard (SwiftOnSecurity v74)** profile.
 
-Windows agentless (native WEF) is the default forwarder: Windows' built-in
-Event Forwarding sends the events, so no agent is installed on the endpoint.
-It needs the collector's OpenWEC sidecar. The selector still offers the other
-paths:
+   ![Windows Helper with Windows agentless (native WEF) selected and the WEF certificate card](images/windows/01-windows-helper.png)
 
-| Forwarder | Agent on Windows? | Needs OpenWEC sidecar? | Best for |
-| --- | --- | --- | --- |
-| **Windows agentless (native WEF)** (default) | none (built-in) | yes | always-on machines |
-| PowerShell | none, but a scheduled task | no | quick tests / small setups |
-| nxlog | yes | no | mixed environments |
-| Fluent Bit | yes | no | existing Fluent pipelines |
-| Winlogbeat | yes | no | Elastic shops |
+2. **Issue the machine's certificate.** Read the FQDN on the Windows host:
 
-The helper pages in the web UI generate the scripts, and each script embeds the
-collector address from `WELC_PUBLIC_URL`. In outline:
+   ```powershell
+   [System.Net.Dns]::GetHostEntry($env:COMPUTERNAME).HostName
+   ```
 
-- **Windows agentless (native WEF): issue the client certificate first.** In
-  **Windows Helper** with **Windows agentless (native WEF)** selected (the
-  default), enter the machine's FQDN and
-  download the `.pfx` and its one-time password before downloading the setup
-  script. Save them next to the script as `wef-client.pfx` and
-  `wef-client.password`; the script imports them.
-- **Install Sysmon and the audit policy via the Helper.** Open
-  **Windows Helper**, download the script, and run it from an elevated
-  PowerShell. It installs Sysmon with the bundled configuration, sets the audit
-  subcategories, and starts the forwarder. See `docs/WINDOWS-AUDIT-POLICY.md`
-  for the categories-versus-subcategories trap.
-- **Trust the collector CA.** The script imports the CA after checking its
-  fingerprint. If you import it by hand, download
-  `GET /api/v1/config/ca-cert`, compare the SHA-256 fingerprint with
-  `/api/v1/config/tls`, then import it into `Cert:\LocalMachine\Root`.
-- **Point WEF at the collector.** In **Windows Helper → Windows agentless
-  (native WEF)**, enter the
-  machine's FQDN, download the `.pfx` and its password, and run the script. It
-  creates the subscription with `WELC_WEF_HOSTNAME` and presents the client
-  certificate issued by the collector CA. Windows agentless (native WEF) does not work without the
-  OpenWEC sidecar.
+   Enter it under **MACHINE FQDN** and click **Download client certificate
+   (.pfx)**. Save the `.pfx` and one-time password as `wef-client.pfx` and
+   `wef-client.password`; the password cannot be retrieved again.
 
-The end-to-end proof is an event from that machine appearing under **Events** in
-the UI, and the machine showing as online under **Computers**.
+   ![PowerShell showing the issued certificate thumbprint; the one-time password is redacted](images/windows/02-certificate-issued.png)
+
+3. **Run the setup script elevated.** Download the script from the same page,
+   put it in one folder with `wef-client.pfx` and `wef-client.password`, and
+   run it from an elevated PowerShell. It checks the collector CA's
+   fingerprints, applies audit policy and PowerShell logging, installs Sysmon
+   with the pinned config, adds `NETWORK SERVICE` to **Event Log Readers**, and
+   writes the WEF subscription.
+
+   ![Setup script applying audit policy, PowerShell logging, Sysmon and WEF configuration](images/windows/03-setup-running.png)
+
+4. **Wait for the last step.** Success is
+   `=== Setup Complete (all steps OK) ===`. Failed steps are named and the
+   script exits non-zero; fix the cause and re-run.
+
+   ![Setup script finishing with Setup Complete (all steps OK)](images/windows/04-setup-complete.png)
+
+5. **Confirm the machine and events.** It appears under **Computers** within
+   about a minute, marked **ONLINE**, and its events show under **Event Log**
+   filtered by hostname.
+
+   ![Computers page showing DESKTOP-M73KUNS ONLINE with 1,429 events](images/windows/05-computers-online.png)
+
+   ![Event Log filtered to DESKTOP-M73KUNS with Sysmon and Security events](images/windows/06-event-log.png)
+
+Notes:
+
+- Sysmon uses the Microsoft-signed binary and the pinned SwiftOnSecurity
+  configuration. The script also sets the audit subcategories and PowerShell
+  script-block logging, adds `NETWORK SERVICE` to **Event Log Readers**, and
+  writes `SubscriptionManager` with
+  `Server=https://<collector>:5986/wsman/SubscriptionManager/WEC` and
+  `IssuerCA=<collector CA SHA-1>`.
+- Keep the Windows clock synced; WEF bookmarks and last-seen times assume it,
+  and a machine minutes off shows clock skew and out-of-order events.
+- The certificate is per machine. Reissuing creates a new key and certificate;
+  the script reuses the newest installed certificate that chains to the
+  collector CA, and warns within 30 days of expiry.
 
 ## 9. Updating
 
