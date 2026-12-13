@@ -34,11 +34,11 @@ SYSMON_PROFILES = ("standard", "hardened")
 DEFAULT_COLLECTOR_PORT = "8000"
 
 # Forwarders the helper can generate a working configuration for.  The order is
-# the order the UI offers them: the agentless built-in WEF path first, then the
-# in-box PowerShell shipper and the third-party agents.
+# the order the UI offers them: the Windows agentless (native WEF) path first,
+# then the in-box PowerShell shipper and the third-party agents.
 FORWARDERS = ("wef", "powershell", "winlogbeat", "nxlog", "fluentbit")
-# Native WEF is the default because it is agentless: Windows' built-in Event
-# Forwarding sends the events, so no third-party agent is installed.
+# Windows agentless (native WEF) is the default: Windows' built-in Event
+# Forwarding sends the events, so no agent is installed on the endpoint.
 DEFAULT_FORWARDER = "wef"
 FORWARDER_NAMES = {
     "powershell": "PowerShell (built-in)",
@@ -2445,7 +2445,7 @@ __HELPER_SHIMS__
 #
 # OpenWEC authenticates clients with mutual TLS, so this machine needs its own
 # client certificate signed by the collector CA. Issue it in the collector UI:
-# Windows Helper -> WEF -> Download client certificate (.pfx), then save the
+# Windows Helper -> Windows agentless (native WEF) -> Download client certificate (.pfx), then save the
 # PFX and its one-time password next to this script:
 #   wef-client.pfx
 #   wef-client.password
@@ -2548,7 +2548,7 @@ if (Test-Path -Path $PfxPath) {
         $WefClientCert = $WefExisting
         Write-Host ('  OK: using the installed WEF client certificate ' + $WefExisting.Thumbprint + ', valid until ' + $WefExisting.NotAfter.ToString('yyyy-MM-dd')) -ForegroundColor DarkGray
     } else {
-        Add-Failure 'forwarder-wef' ('No WEF client certificate found: no .pfx at ' + $PfxPath + ' and no installed certificate for this machine that chains to the collector CA. On the Event Horizon server open Windows Helper -> WEF, enter this machine''s FQDN, download the .pfx and its password, save them next to this script as wef-client.pfx / wef-client.password, then re-run.')
+        Add-Failure 'forwarder-wef' ('No WEF client certificate found: no .pfx at ' + $PfxPath + ' and no installed certificate for this machine that chains to the collector CA. On the Event Horizon server open Windows Helper -> Windows agentless (native WEF), enter this machine''s FQDN, download the .pfx and its password, save them next to this script as wef-client.pfx / wef-client.password, then re-run.')
     }
 }
 if ($null -ne $WefClientCert) {
@@ -2568,7 +2568,7 @@ if ($null -ne $WefClientCert) {
         if ($WefImported) { Add-EhOursFact 'CLIENT_CERT' $WefInstalled.Thumbprint 'forwarder-wef' }
         # The only renewal signal an operator gets.
         if ($WefInstalled.NotAfter -lt (Get-Date).AddDays(30)) {
-            Write-Host ('  WARNING: the WEF client certificate ' + $WefInstalled.Thumbprint + ' expires on ' + $WefInstalled.NotAfter.ToString('yyyy-MM-dd') + '; issue a new one in Windows Helper -> WEF and run this script with it') -ForegroundColor Yellow
+            Write-Host ('  WARNING: the WEF client certificate ' + $WefInstalled.Thumbprint + ' expires on ' + $WefInstalled.NotAfter.ToString('yyyy-MM-dd') + '; issue a new one in Windows Helper -> Windows agentless (native WEF) and run this script with it') -ForegroundColor Yellow
         }
     }
     # The .pfx and its password are an exportable copy of this machine's WEF
@@ -3052,9 +3052,9 @@ def get_forwarder_step(
             "array to /api/v1/events/ingest. A scheduled task runs it at startup as SYSTEM."
         ),
         "wef": (
-            "Native Windows Event Forwarding is the default: it is agentless, because "
-            "Windows' built-in Event Forwarding sends the events, so no third-party agent is "
-            "installed. The script only configures Sysmon, audit policy, logging and the "
+            "Windows agentless (native WEF) is the default: Windows' built-in Event "
+            "Forwarding sends the events, so no agent is installed on the endpoint. "
+            "The script only configures Sysmon, audit policy, logging and the "
             "subscription. It uses the OpenWEC sidecar: each machine gets its own client "
             "certificate signed by the collector CA, trusts that CA, enables WinRM, and points "
             "its SubscriptionManager policy at the sidecar's HTTPS endpoint with IssuerCA set. "
@@ -3125,9 +3125,9 @@ def get_forwarder_step(
         "wef": (
             "Requires the OpenWEC sidecar container on the collector (published on port 5986) "
             "and a client certificate issued for this machine. Download the .pfx and its "
-            "one-time password from Windows Helper -> WEF and save them next to the setup "
-            "script as wef-client.pfx / wef-client.password before running it. The sidecar "
-            "relays to the normal ingest endpoint."
+            "one-time password from Windows Helper -> Windows agentless (native WEF) and save "
+            "them next to the setup script as wef-client.pfx / wef-client.password before running "
+            "it. The sidecar relays to the normal ingest endpoint."
         ),
         "winlogbeat": (
             "Winlogbeat has no generic HTTP output; it speaks the Elasticsearch _bulk protocol. "
@@ -3147,7 +3147,7 @@ def get_forwarder_step(
     if forwarder == "wef" and str(tls_mode or "").strip().lower() == "off":
         available = False
         warning = (
-            "Native WEF needs the OpenWEC sidecar's HTTPS listener and a collector CA, but this "
+            "Windows agentless (native WEF) needs the OpenWEC sidecar's HTTPS listener and a collector CA, but this "
             "collector runs with WELC_TLS_MODE=off. Enable TLS (or use PowerShell, Winlogbeat, "
             "nxlog, or Fluent Bit) before following these steps."
         )
@@ -3472,12 +3472,12 @@ def get_instructions(forwarder: str = DEFAULT_FORWARDER, token_required: bool = 
             "The script registers a scheduled task named fluent-bit that starts it at boot as SYSTEM (the winlog input needs that privilege to read the Security channel), with no execution time limit, runs allowed on battery and a restart after a failure. A running fluent-bit task is stopped before the task is registered again.",
         ],
         "wef": [
-            "Forwarding prerequisite (before you run the script): the OpenWEC sidecar container must be running on the collector and publishing port 5986 (docker compose service 'openwec'). Native WEF does not work without it.",
-            "Also before you run the script: OpenWEC authenticates WEF clients with mutual TLS. In Windows Helper -> WEF, enter this machine's FQDN, download the .pfx and its one-time password, and save them next to the setup script as wef-client.pfx and wef-client.password. The script fails cleanly if the certificate is missing.",
+            "Forwarding prerequisite (before you run the script): the OpenWEC sidecar container must be running on the collector and publishing port 5986 (docker compose service 'openwec'). Windows agentless (native WEF) does not work without it.",
+            "Also before you run the script: OpenWEC authenticates WEF clients with mutual TLS. In Windows Helper -> Windows agentless (native WEF), enter this machine's FQDN, download the .pfx and its one-time password, and save them next to the setup script as wef-client.pfx and wef-client.password. The script fails cleanly if the certificate is missing.",
             "The script imports the PFX into LocalMachine\\My, asserts the certificate has a private key, then deletes the .pfx and password files. It grants NETWORK SERVICE read access to the private key. Nothing selects the certificate explicitly: Windows uses the machine certificate issued by the CA that the SubscriptionManager value names in IssuerCA. A later run without the files uses the installed certificate if it chains to this collector's CA, and warns when it expires within 30 days.",
             "The script carries the collector CA's SHA-1 and SHA-256 from the moment it is generated. It trusts that CA in LocalMachine\\Root (refusing a downloaded CA whose fingerprints differ), enables WinRM, runs wecutil qc, and sets the SubscriptionManager policy to Server=https://<collector>:5986/wsman/SubscriptionManager/WEC,Refresh=60,IssuerCA=<CA SHA-1>. After a CA rotation, generate a new script.",
             "The script restarts WinRM and Wecsvc and asserts Wecsvc is running, since both processes cache client and policy state.",
-            "Native WEF cannot work when the collector runs with WELC_TLS_MODE=off: there is no CA/server certificate for the sidecar to present. Enable TLS or choose another forwarder.",
+            "Windows agentless (native WEF) cannot work when the collector runs with WELC_TLS_MODE=off: there is no CA/server certificate for the sidecar to present. Enable TLS or choose another forwarder.",
         ],
     }[forwarder]
 

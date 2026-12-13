@@ -1,10 +1,10 @@
 # Forwarding events to Event Horizon
 
-The Windows Helper offers five forwarders. Native WEF is the default: it is
-agentless, because Windows' built-in Event Forwarding does the work, so no
-third-party agent is installed. The selector is not cosmetic: the `forwarder`
-query parameter changes both the rendered step list and the generated
-PowerShell script, and the API echoes the effective forwarder it used.
+The Windows Helper offers five forwarders. Windows agentless (native WEF) is
+the default: Windows' built-in Event Forwarding does the work, so no
+third-party agent is installed on the endpoint. The selector is not cosmetic:
+the `forwarder` query parameter changes both the rendered step list and the
+generated PowerShell script, and the API echoes the effective forwarder it used.
 
 ```
 GET /api/v1/helper/windows?forwarder=<id>&profile=<standard|hardened>
@@ -12,7 +12,7 @@ GET /api/v1/helper/windows?forwarder=<id>&profile=<standard|hardened>
 
 | id | Display name | Extra software | Auth support | Transport |
 |----|--------------|----------------|--------------|-----------|
-| `wef` | native WEF (default) | OpenWEC sidecar (collector-side) | handled by the sidecar bridge | WEF/WinRM to `:5986`, relayed to ingest |
+| `wef` | Windows agentless (native WEF), default | OpenWEC sidecar (collector-side) | handled by the sidecar bridge | WEF/WinRM to `:5986`, relayed to ingest |
 | `powershell` | PowerShell (built-in) | none | `Authorization: Bearer` | HTTP/JSON to `/api/v1/events/ingest` (HTTPS when the collector is behind TLS) |
 | `winlogbeat` | Winlogbeat | Winlogbeat 8.x | `Authorization: Bearer` header | Elasticsearch `_bulk` to `/api/v1/events/_bulk` |
 | `nxlog` | nxlog | nxlog CE 4.x/5.x | `AddHeader Authorization: Bearer` | HTTP/JSON to `/api/v1/events/ingest` |
@@ -20,18 +20,18 @@ GET /api/v1/helper/windows?forwarder=<id>&profile=<standard|hardened>
 
 | Forwarder | Agent on Windows? | Needs OpenWEC sidecar? | Best for |
 | --- | --- | --- | --- |
-| **Native WEF (default)** | none (built-in) | yes | always-on machines |
+| **Windows agentless (native WEF)** (default) | none (built-in) | yes | always-on machines |
 | PowerShell | none, but a scheduled task | no | quick tests / small setups |
 | nxlog | yes | no | mixed environments |
 | Fluent Bit | yes | no | existing Fluent pipelines |
 | Winlogbeat | yes | no | Elastic shops |
 
-Native WEF is the evidence-grade path: Windows keeps a bookmark per
-subscription and resumes from it, so a busy channel is not cut short (events
-that a full log overwrites before they are read are still lost). It requires
-the OpenWEC sidecar on the collector; it does not work without it. The
-PowerShell forwarder is the zero-dependency option but is not lossless: each
-five-minute run reads at most the newest 500 events per channel.
+Windows agentless (native WEF) is the evidence-grade path: Windows keeps a
+bookmark per subscription and resumes from it, so a busy channel is not cut
+short (events that a full log overwrites before they are read are still lost).
+It requires the OpenWEC sidecar on the collector; it does not work without it.
+The PowerShell forwarder is the zero-dependency option but is not lossless:
+each five-minute run reads at most the newest 500 events per channel.
 
 Unknown `forwarder` values fall back to `wef`; the response's `forwarder` field
 is the effective value.
@@ -41,7 +41,7 @@ Windows host yet; confirm that events arrive after setup. They also carry no
 TLS trust settings, so for an https collector (`WELC_PUBLIC_URL` with
 `https://`) their step is marked unavailable and the generated script records
 a failure instead of writing a configuration that could not verify the
-collector. Use the PowerShell or native WEF forwarder with an https collector.
+collector. Use the PowerShell or Windows agentless (native WEF) forwarder with an https collector.
 
 ## Downloading and copying the script
 
@@ -53,7 +53,7 @@ setup script (.ps1)**. It saves the complete generated file
 elevated PowerShell prompt (`#Requires -RunAsAdministrator` enforces it).
 
 The **Copy** buttons in the page's **Steps** panel copy the command that runs
-the script, the checks to run after it and, for native WEF, the CA import the
+the script, the checks to run after it and, for Windows agentless (native WEF), the CA import the
 script already performs (for reference). The page offers no forwarder block on
 its own: `GET /api/v1/helper/windows` returns the selected one as
 `forwarder_step.command`, for runbooks. Such a block does not include steps
@@ -159,7 +159,7 @@ cmdlet or function parameter or as pipeline input, which module logging
 (event 4103) would record. `forward-events.ps1` reads it from the protected
 folder on every run and exits 3 when a required token is missing. The agent
 forwarders (nxlog, Fluent Bit, Winlogbeat) take it from the same file when
-their configuration is written. Native WEF scripts have no token at all.
+their configuration is written. Windows agentless (native WEF) scripts have no token at all.
 
 ## Per-forwarder notes
 
@@ -186,7 +186,7 @@ upgrading from a version that kept one time for all channels in
 `last-forward.txt` starts every channel at that time, sends the event at that
 time once more, and deletes the old file once the new cursor is written. It
 is not lossless: each run reads at most the newest 500 events per channel (see
-[Sending](#sending)). Native WEF is the evidence-grade path.
+[Sending](#sending)). Windows agentless (native WEF) is the evidence-grade path.
 
 `%ProgramFiles%\EventHorizon` holds everything the SYSTEM task runs or trusts.
 Before step 1 every setup script creates it with an owner of Administrators and
@@ -282,8 +282,8 @@ elevated prompt.
 
 The forwarder reads at most the newest 500 events per channel since its
 cursor on each run. A channel that logs more than that in five minutes loses
-the older events: the PowerShell forwarder is not lossless. Use native WEF for
-evidence-grade collection.
+the older events: the PowerShell forwarder is not lossless. Use Windows
+agentless (native WEF) for evidence-grade collection.
 
 ### Laptop / portable computers (on-demand PowerShell)
 
@@ -443,7 +443,7 @@ and a restart one minute after a failure. A running `fluent-bit` task is
 stopped before it is registered again, so a re-run never starts a second
 instance on the same `winlog.db`.
 
-### Native WEF
+### Windows agentless (native WEF)
 
 WEF needs the collector's OpenWEC sidecar (`openwec` compose service, port
 5986) and the collector CA. OpenWEC 0.3.0 authenticates WEF clients with
@@ -456,7 +456,7 @@ The reverse also holds: a bare `openssl s_client` or `curl` probe against
 `:5986` presents no client certificate, so OpenWEC logs warnings such as
 `NoCertificatesPresented` and drops the connection. That is expected mutual-TLS
 behaviour, not a fault. To verify the listener properly, present a client
-certificate issued from the collector CA (Windows Helper → Native WEF).
+certificate issued from the collector CA (Windows Helper → Windows agentless (native WEF)).
 
 #### Collector address in EndTo/NotifyTo
 
@@ -488,7 +488,7 @@ client re-reads the subscription on its next refresh (60 seconds).
 
 #### 1. Issue a per-machine client certificate
 
-In **Windows Helper → Native WEF**, enter the machine's FQDN and click
+In **Windows Helper → Windows agentless (native WEF)**, enter the machine's FQDN and click
 **Download client certificate (.pfx)**. To get the FQDN on the Windows host:
 
 ```powershell
@@ -562,7 +562,7 @@ With neither a PFX nor such a certificate it records a hard failure:
 ```
 No WEF client certificate found: no .pfx at <path> and no installed
 certificate for this machine that chains to the collector CA. On the Event
-Horizon server open Windows Helper -> WEF, enter this machine's FQDN,
+Horizon server open Windows Helper -> Windows agentless (native WEF), enter this machine's FQDN,
 download the .pfx and its password, save them next to this script as
 wef-client.pfx / wef-client.password, then re-run.
 ```
@@ -642,7 +642,7 @@ It is intentionally public: a WEF client needs the CA fingerprint before it
 has a client certificate. `sha1` is the `IssuerCA` value; `sha256` is the
 colon-separated display fingerprint.
 
-Native WEF is unavailable when the collector runs with `WELC_TLS_MODE=off`
+Windows agentless (native WEF) is unavailable when the collector runs with `WELC_TLS_MODE=off`
 (there is no CA/server certificate for the sidecar to present). The helper
 still shows the option and renders a warning instead of hiding it.
 
@@ -775,9 +775,9 @@ sections hold only the failure described at the top of this document.
 | `FAILED: forwarder-powershell :: scheduled task registration failed: The task XML contains a value which is incorrectly formatted or out of range. (8,42):Duration:P99999999DT23H59M59S` | An earlier helper version registered the task with `New-ScheduledTaskTrigger ... -RepetitionDuration ([TimeSpan]::MaxValue)`. That serialises to `<Duration>P99999999DT23H59M59S</Duration>`, and Task Scheduler treats the infinite duration as out of range. The one-shot forward usually succeeded; only the recurring task failed. | Regenerate and rerun the helper script: it now registers the task from an XML definition whose repetition has no `<Duration>`, which repeats indefinitely. If you are editing task XML by hand instead, omit `<Duration>` entirely and keep `<StopAtDurationEnd>false</StopAtDurationEnd>`, or use a bounded value such as `P3650D`. |
 | No `EventHorizon-PowerShellForward` task after setup | Registration failed, or the task was removed. | `schtasks.exe /query /tn EventHorizon-PowerShellForward /fo LIST` shows the task when present; rerun the helper script to recreate it. |
 | The shipper runs twice / duplicate events after upgrading | The old `EventHorizon-Forward` task survived beside the new one. | The helper deletes the legacy name on upgrade. If it still exists, run `schtasks.exe /delete /tn EventHorizon-Forward /f`. |
-| OpenWEC logs `NoCertificatesPresented` and no WEF events arrive | The Windows machine has no client certificate, or WinRM is not presenting it. OpenWEC's TLS collector is mutual TLS. | Issue a certificate in Windows Helper → Native WEF, save it as `wef-client.pfx` / `wef-client.password` next to the setup script, rerun the script, then confirm `Get-Service WinRM` and `Get-Service Wecsvc` are Running and the certificate is in the machine store with a private key, issued by the CA named in the SubscriptionManager entry's `IssuerCA` (`Get-ChildItem Cert:\LocalMachine\My`). |
-| `NoCertificatesPresented` after a bare `openssl s_client` or `curl` probe of `:5986` | The probe presents no client certificate. The OpenWEC listener is mutual TLS, so it drops the connection. | Expected behaviour, not a fault: the probe only proves the server certificate and CA chain. To test the WEF path, present a client certificate issued from the collector CA (Windows Helper → Native WEF). |
-| `No WEF client certificate found` in the setup script | The `.pfx` is not in the script's folder, `-WefClientPfx` was not supplied, and no installed certificate chains to the collector CA. | Download the certificate from Windows Helper → WEF; rename the download to `wef-client.pfx` and put it next to the script with `wef-client.password`, or pass `-WefClientPfx`. |
+| OpenWEC logs `NoCertificatesPresented` and no WEF events arrive | The Windows machine has no client certificate, or WinRM is not presenting it. OpenWEC's TLS collector is mutual TLS. | Issue a certificate in Windows Helper → Windows agentless (native WEF), save it as `wef-client.pfx` / `wef-client.password` next to the setup script, rerun the script, then confirm `Get-Service WinRM` and `Get-Service Wecsvc` are Running and the certificate is in the machine store with a private key, issued by the CA named in the SubscriptionManager entry's `IssuerCA` (`Get-ChildItem Cert:\LocalMachine\My`). |
+| `NoCertificatesPresented` after a bare `openssl s_client` or `curl` probe of `:5986` | The probe presents no client certificate. The OpenWEC listener is mutual TLS, so it drops the connection. | Expected behaviour, not a fault: the probe only proves the server certificate and CA chain. To test the WEF path, present a client certificate issued from the collector CA (Windows Helper → Windows agentless (native WEF)). |
+| `No WEF client certificate found` in the setup script | The `.pfx` is not in the script's folder, `-WefClientPfx` was not supplied, and no installed certificate chains to the collector CA. | Download the certificate from Windows Helper → Windows agentless (native WEF); rename the download to `wef-client.pfx` and put it next to the script with `wef-client.password`, or pass `-WefClientPfx`. |
 | Certificate imported but authentication still fails / key access errors | `Wecsvc` runs as NETWORK SERVICE and cannot read the private key. | Rerun the generated script; it grants NETWORK SERVICE read access by SID (`*S-1-5-20:R`) with `icacls` on the key file computed from the certificate, and reads the ACL back. Check `Get-ChildItem Cert:\LocalMachine\My` shows `HasPrivateKey` for the WEF certificate. |
 | Security events never arrive (bookmark pinned at RecordId 1) while System/Application do | WEF reads event logs as `NETWORK SERVICE`; without membership in `Event Log Readers` the Security log cannot be opened. The subscription itself is healthy, so enumeration succeeds. | Rerun the generated WEF setup script: it adds `NETWORK SERVICE` to `Event Log Readers` and reads the group back before `wecutil qc`. Confirm with `net localgroup "Event Log Readers"`. |
 | `EventDelivery failed, error code 995` while `wecutil gr` shows successful enumeration | The subscription's `EndTo`/`NotifyTo` URL carries a collector address the Windows machine cannot resolve. Enumeration uses the address in the machine's `SubscriptionManager` policy; delivery uses the URL OpenWEC rendered from the WEF host. | Set `WELC_WEF_HOSTNAME` (or `WELC_PUBLIC_URL`) to a client-reachable IP or FQDN and recreate the collector (`docker compose -f docker-compose.release.yml up -d`); in `auto` mode it adds the host to the server certificate SANs, and OpenWEC restarts on it within about a minute. Confirm with `docker compose -f docker-compose.release.yml exec openwec cat /tmp/openwec.conf.toml`, then run a newly generated WEF setup script on the machine and delete the `SubscriptionManager` entry that names the other address. |

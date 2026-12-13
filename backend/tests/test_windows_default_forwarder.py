@@ -1,4 +1,4 @@
-"""The Windows Helper defaults to agentless native WEF.
+"""The Windows Helper defaults to Windows agentless (native WEF).
 
 The default is a contract, not just UI copy: ``GET /api/v1/helper/windows``
 with no ``forwarder`` parameter must generate the WEF script, unknown values
@@ -107,6 +107,7 @@ class DefaultForwarderTest(unittest.TestCase):
         body = self.get()
         text = "\n".join(body["instructions"])
         self.assertIn("mutual TLS", text)
+        self.assertIn("Windows agentless (native WEF)", text)
         self.assertIn("wef-client.pfx", text)
         self.assertIn("wef-client.password", text)
         self.assertIn("before you run the script", text)

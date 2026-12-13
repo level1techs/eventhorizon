@@ -22,9 +22,9 @@ import { ingestTokenView } from '@/utils/ingestToken'
 const computers = ref<ComputerResponse[]>([])
 const selectedComputer = ref('')
 const sysmonProfile = ref<'standard' | 'hardened'>('standard')
-// Native WEF is the default because it is agentless: Windows' built-in Event
-// Forwarding sends the events, so no third-party agent is installed on the
-// machine. The other options install an agent instead.
+// Windows agentless (native WEF) is the default: Windows' built-in Event
+// Forwarding sends the events, so no agent is installed on the endpoint. The
+// other options install a third-party forwarder on the Windows machine.
 const forwarder = ref<WindowsForwarder>('wef')
 
 // Short labels shown in the selector, plus the one-line description rendered
@@ -36,9 +36,9 @@ const forwarderOptions: Array<{
 }> = [
   {
     value: 'wef',
-    label: 'Native WEF — default, no agent',
+    label: 'Windows Agentless (native WEF) — default',
     description:
-      "Windows' built-in Event Forwarding: no agent to install. The script configures Sysmon, audit policy, logging and the subscription; the collector's OpenWEC sidecar receives the events.",
+      "Windows' built-in Event Forwarding (native WEF): no agent is installed on the endpoint. The script configures Sysmon, audit policy, logging and the subscription; the collector's OpenWEC sidecar receives the events.",
   },
   {
     value: 'powershell',
@@ -692,10 +692,10 @@ watch(forwarder, (value) => {
           <h2>Set up this machine</h2>
           <p class="muted" style="margin: 6px 0 0; max-width: 78ch">
             One script configures Sysmon, audit policy, PowerShell logging and the selected
-            forwarder. <strong>Native WEF is the default because it is agentless:</strong> Windows'
-            built-in Event Forwarding sends the events, so no third-party agent is installed on the
-            machine. For WEF the script only configures Sysmon, audit policy, logging and the
-            subscription, and the collector's OpenWEC sidecar receives the forwarded events.
+            forwarder. <strong>Windows agentless</strong> — uses Windows' built-in Event
+            Forwarding; no agent is installed on the endpoint. For WEF the script only configures
+            Sysmon, audit policy, logging and the subscription, and the collector's OpenWEC sidecar
+            receives the forwarded events.
             <strong>NOTE:</strong> This assumes the computer and the event collector are always
             connected — either on the same LAN, or via a VPN technology like WireGuard,
             Tailscale, Pangolin, etc.
@@ -717,8 +717,8 @@ watch(forwarder, (value) => {
               </option>
             </select>
             <p class="forwarder-default-note">
-              <strong>Native WEF is the default</strong> — no agent required. The other options
-              install a third-party forwarder instead.
+              <strong>Windows agentless is the default.</strong> The other options install a
+              third-party forwarder on the Windows machine instead.
             </p>
             <p class="muted field-hint">{{ currentForwarder.description }}</p>
             <p v-if="forwarderPrerequisite" class="prereq">
@@ -746,7 +746,7 @@ watch(forwarder, (value) => {
             <span class="eyebrow-label">WEF certificate — do this before you run the script</span>
             <h3 class="wef-cert-title">Issue this machine's client certificate</h3>
             <p class="muted field-hint" style="margin: 4px 0 0">
-              Native WEF is the default because it is agentless, but OpenWEC authenticates WEF
+              Windows agentless (native WEF) is the default, but OpenWEC authenticates WEF
               clients with mutual TLS. Each machine needs its own certificate signed by this
               collector's CA, or the handshake fails with
               <code class="mono">NoCertificatesPresented</code>. Issue it first, then download the

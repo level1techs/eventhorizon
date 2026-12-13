@@ -48,21 +48,21 @@ from the web UI's Windows Helper or Linux Helper page:
 
 | Source | Runs on | Endpoint |
 | --- | --- | --- |
-| Native WEF (default), Windows' built-in Event Forwarding | Windows | WEF/WinRM `:5986`, relayed by OpenWEC |
+| Windows agentless (native WEF), Windows' built-in Event Forwarding (default) | Windows | WEF/WinRM `:5986`, relayed by OpenWEC |
 | PowerShell forwarder, built in, a scheduled task | Windows | `POST /api/v1/events/ingest` |
 | NXLog or Fluent Bit | Windows | `POST /api/v1/events/ingest` |
 | Winlogbeat | Windows | `POST /api/v1/events/_bulk` |
 | Laptop script, run when you start it | Windows | `POST /api/v1/events/ingest` |
 | Linux shipper, from journald | Linux | `POST /api/v1/events/ingest` |
 
-Native WEF is the Windows Helper's default forwarder because it is agentless:
-Windows' built-in Event Forwarding sends the events, so no third-party agent is
-installed. It requires the OpenWEC sidecar on the collector; the other options
-post directly to the collector with an agent or a scheduled script.
+Windows agentless (native WEF) is the Windows Helper's default forwarder:
+Windows' built-in Event Forwarding sends the events, so no agent is installed
+on the endpoint. It requires the OpenWEC sidecar on the collector; the other
+options post directly to the collector with an agent or a scheduled script.
 
 | Forwarder | Agent on Windows? | Needs OpenWEC sidecar? | Best for |
 | --- | --- | --- | --- |
-| **Native WEF (default)** | none (built-in) | yes | always-on machines |
+| **Windows agentless (native WEF)** (default) | none (built-in) | yes | always-on machines |
 | PowerShell | none, but a scheduled task | no | quick tests / small setups |
 | nxlog | yes | no | mixed environments |
 | Fluent Bit | yes | no | existing Fluent pipelines |
@@ -96,7 +96,7 @@ needs neither a checkout nor a build. Download the release compose file, point
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/level1techs/eventhorizon/main/docker-compose.release.yml
-printf 'WELC_PUBLIC_URL=http://192.0.2.10:8000\nEVENTHORIZON_VERSION=0.1.14\n' > .env
+printf 'WELC_PUBLIC_URL=http://192.0.2.10:8000\nEVENTHORIZON_VERSION=0.1.15\n' > .env
 docker compose -f docker-compose.release.yml up -d
 ```
 
@@ -207,8 +207,8 @@ is open, which is the recommended default for isolated Windows forwarders.
 
 The web UI's **Windows Helper** and **Linux Helper** pages generate the setup
 scripts, which are also served at `/api/v1/config/windows-helper` and
-`/api/v1/config/linux-helper`. The Windows Helper defaults to native WEF
-(agentless); add `?forwarder=powershell|nxlog|fluentbit|winlogbeat` to generate
+`/api/v1/config/linux-helper`. The Windows Helper defaults to Windows agentless
+(native WEF); add `?forwarder=powershell|nxlog|fluentbit|winlogbeat` to generate
 another forwarder's script. The laptop script is at
 `/api/v1/config/laptop-script`, for signed-in admins only. Every script
 embeds `WELC_PUBLIC_URL`, and these endpoints answer 409 until it is set.

@@ -229,7 +229,7 @@ class InstalledCertificateTest(unittest.TestCase):
 
     def test_expiry_within_30_days_is_warned_about(self):
         self.assertIn("if ($WefInstalled.NotAfter -lt (Get-Date).AddDays(30)) {", self.block)
-        self.assertIn("issue a new one in Windows Helper -> WEF", self.block)
+        self.assertIn("issue a new one in Windows Helper -> Windows agentless (native WEF)", self.block)
 
 
 if __name__ == "__main__":

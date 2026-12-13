@@ -17,11 +17,11 @@ from this tree; the OpenWEC image is a thin wrapper over
 ## Tags
 
 The publish workflow (`.github/workflows/release.yml`) runs when a `v*` tag is
-pushed. For a tag `v0.1.14` it publishes, on every image:
+pushed. For a tag `v0.1.15` it publishes, on every image:
 
 | Tag | Example | Notes |
 | --- | --- | --- |
-| Version | `0.1.14` | Follows the repository tag without the leading `v`. Use this for reproducible deployments. |
+| Version | `0.1.15` | Follows the repository tag without the leading `v`. Use this for reproducible deployments. |
 | Minor series | `0.1` | Moves with every patch release in that series. |
 | Commit | `sha-<short>` | The commit the image was built from. |
 | `latest` | `latest` | Only for a non-prerelease version. Do not use it where an upgrade must be deliberate. |
@@ -30,7 +30,7 @@ pushed. For a tag `v0.1.14` it publishes, on every image:
 It defaults to `latest`; set it to a version tag, for example in `.env`:
 
 ```bash
-EVENTHORIZON_VERSION=0.1.14
+EVENTHORIZON_VERSION=0.1.15
 ```
 
 The same version tag exists on all three images. Do not mix versions across
@@ -63,7 +63,7 @@ container to start (see below).
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/level1techs/eventhorizon/main/docker-compose.release.yml
-printf 'WELC_PUBLIC_URL=http://192.0.2.10:8000\nEVENTHORIZON_VERSION=0.1.14\n' > .env
+printf 'WELC_PUBLIC_URL=http://192.0.2.10:8000\nEVENTHORIZON_VERSION=0.1.15\n' > .env
 docker compose -f docker-compose.release.yml up -d
 ```
 
@@ -131,7 +131,7 @@ A package published to GHCR is **private by default**, even when the source
 repository is public. Public pulls work only after a package administrator
 changes the package visibility to public (package page, "Package settings",
 "Danger Zone"). Do this for all three packages after the first release, or
-grant anonymous pull through an organization policy. All three v0.1.14
+grant anonymous pull through an organization policy. All three v0.1.15
 packages are public; `docs/VERSIONS.md`, "Published images", records the
 anonymous verification.
 
@@ -150,7 +150,7 @@ the repository.
 ## Pin by digest
 
 A tag can move; a digest cannot. `latest` follows every non-prerelease, `0.1`
-moves with every patch in that series, and even `0.1.14` can be deleted and
+moves with every patch in that series, and even `0.1.15` can be deleted and
 re-pushed. A digest names one immutable manifest, so pin all three first-party
 images:
 
@@ -167,7 +167,7 @@ services:
 The repository carries `docker-compose.release.pinned.yml`: a copy of
 `docker-compose.release.yml` with the three images pinned to the digests of the
 current release. It is regenerated per release; do not edit it in place between
-releases. The `v0.1.14` digests are recorded in `docs/VERSIONS.md`.
+releases. The `v0.1.15` digests are recorded in `docs/VERSIONS.md`.
 
 ```bash
 docker compose -f docker-compose.release.pinned.yml up -d --wait
@@ -176,9 +176,9 @@ docker compose -f docker-compose.release.pinned.yml up -d --wait
 To resolve a digest for a tag:
 
 ```bash
-docker buildx imagetools inspect ghcr.io/level1techs/eventhorizon:0.1.14
+docker buildx imagetools inspect ghcr.io/level1techs/eventhorizon:0.1.15
 # or, after a pull:
-docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/level1techs/eventhorizon:0.1.14
+docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/level1techs/eventhorizon:0.1.15
 ```
 
 `EVENTHORIZON_VERSION` is substituted into a tag position, so it cannot hold a
@@ -251,7 +251,7 @@ directory, for example `/srv/eventhorizon`:
 
 ```bash
 cd /srv/eventhorizon
-sed -i 's/^EVENTHORIZON_VERSION=.*/EVENTHORIZON_VERSION=0.1.14/' .env
+sed -i 's/^EVENTHORIZON_VERSION=.*/EVENTHORIZON_VERSION=0.1.15/' .env
 docker compose -f docker-compose.release.yml pull
 
 # Stop before starting: OpenWEC learns its peer is gone only when a write
@@ -310,7 +310,7 @@ Restore into fresh volumes while the stack is stopped:
 docker volume create eventhorizon_data
 docker run --rm --entrypoint tar \
   -v eventhorizon_data:/v -v "$PWD:/backup:ro" \
-  ghcr.io/level1techs/eventhorizon:0.1.14 \
+  ghcr.io/level1techs/eventhorizon:0.1.15 \
   xzf /backup/eventhorizon_data.tgz -C /v
 ```
 
@@ -340,7 +340,7 @@ differs (`eventhorizon_eventhorizon_data` against `eventhorizon_data`), because
 the OpenWEC and quarantine names already match:
 
 ```bash
-image=ghcr.io/level1techs/eventhorizon:0.1.14
+image=ghcr.io/level1techs/eventhorizon:0.1.15
 
 # event data, OpenWEC database, bridge quarantine
 for pair in \
@@ -379,13 +379,13 @@ When reusing or restoring an old data volume, read the token and decide:
 ```bash
 # Read the old token
 docker run --rm --entrypoint cat -v eventhorizon_data:/data \
-  ghcr.io/level1techs/eventhorizon:0.1.14 /data/ingest_token
+  ghcr.io/level1techs/eventhorizon:0.1.15 /data/ingest_token
 
 # Either put it in .env so the bridge and existing forwarders keep working:
 #   WELC_INGEST_TOKEN=<the token>
 # or delete the file to run with unauthenticated ingest:
 docker run --rm --entrypoint rm -v eventhorizon_data:/data \
-  ghcr.io/level1techs/eventhorizon:0.1.14 /data/ingest_token
+  ghcr.io/level1techs/eventhorizon:0.1.15 /data/ingest_token
 ```
 
 Setting `WELC_INGEST_TOKEN=` to an empty value does not suppress the check: the
@@ -423,7 +423,7 @@ input. The workflow builds and pushes all three images for linux/amd64 with
 provenance and SBOM attestations, then writes the image references and digests
 to the job summary. It does not push to any other registry.
 
-The three v0.1.14 packages are public. A new package (or a new organization)
+The three v0.1.15 packages are public. A new package (or a new organization)
 still starts private, so set each package, or the organization policy, to
 public before announcing anonymous pulls. `docs/VERSIONS.md` records the image
 names, digests and the OpenWEC pin.

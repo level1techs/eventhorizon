@@ -145,7 +145,7 @@ current release are recorded in `docs/VERSIONS.md`.
 
 | Variable | Recommended value | Why |
 | --- | --- | --- |
-| `EVENTHORIZON_VERSION` | `0.1.14` | Pins the image tag for all three containers. The default, `latest`, moves with every release, so a later pull can change the software you are running. |
+| `EVENTHORIZON_VERSION` | `0.1.15` | Pins the image tag for all three containers. The default, `latest`, moves with every release, so a later pull can change the software you are running. |
 | `WELC_PUBLIC_URL` | `http://<collector-ip>:8000` | The address agents use. It is embedded in every generated helper script, and the `openwec` container refuses to start until it is set. The address you browse from is irrelevant. |
 | `WELC_WEF_HOSTNAME` | `<collector-ip>` | The host Windows puts in the WEF subscription. OpenWEC copies it verbatim into `EndTo`/`NotifyTo`, so it must resolve from the Windows clients and be present in the server certificate. An IP is fine. |
 | `WELC_TLS_EXTRA_SANS` | `<collector-ip>` | Extra names for the auto-generated certificate. Optional when the two values above already carry your address; add any other IP or DNS name clients might use. |
@@ -161,7 +161,7 @@ python3 -c 'import secrets; print(secrets.token_urlsafe(32))'
 Run it twice if you are setting both. A minimal `.env` looks like this:
 
 ```dotenv
-EVENTHORIZON_VERSION=0.1.14
+EVENTHORIZON_VERSION=0.1.15
 WELC_PUBLIC_URL=http://192.0.2.10:8000
 WELC_WEF_HOSTNAME=192.0.2.10
 WELC_TLS_EXTRA_SANS=192.0.2.10
@@ -214,9 +214,9 @@ docker compose -f docker-compose.release.yml ps
 
 | Service | Image | Status | Ports |
 | --- | --- | --- | --- |
-| `eventhorizon-eventhorizon-1` | `ghcr.io/level1techs/eventhorizon:0.1.14` | `Up (healthy)` | `0.0.0.0:8000->8000/tcp` |
-| `eventhorizon-openwec-1` | `ghcr.io/level1techs/eventhorizon-openwec:0.1.14` | `Up (healthy)` | `0.0.0.0:5986->5986/tcp` |
-| `eventhorizon-tcp-bridge-1` | `ghcr.io/level1techs/eventhorizon-bridge:0.1.14` | `Up (healthy)` | `9000/tcp` (internal) |
+| `eventhorizon-eventhorizon-1` | `ghcr.io/level1techs/eventhorizon:0.1.15` | `Up (healthy)` | `0.0.0.0:8000->8000/tcp` |
+| `eventhorizon-openwec-1` | `ghcr.io/level1techs/eventhorizon-openwec:0.1.15` | `Up (healthy)` | `0.0.0.0:5986->5986/tcp` |
+| `eventhorizon-tcp-bridge-1` | `ghcr.io/level1techs/eventhorizon-bridge:0.1.15` | `Up (healthy)` | `9000/tcp` (internal) |
 
 If `openwec` exits immediately, read its log: the usual cause is an unset or
 malformed `WELC_PUBLIC_URL`.
@@ -264,7 +264,7 @@ curl -s -H "Authorization: Bearer $TOKEN" http://<collector-ip>:8000/api/v1/heal
 ```json
 {
   "status": "ok",
-  "version": "0.1.14",
+  "version": "0.1.15",
   "uptime": 13.0,
   "tls": {"enabled": true, "mode": "auto", "server_days_left": 364, "ca_days_left": 3649},
   "auth": {"mode": "any", "enabled": true},
@@ -347,7 +347,7 @@ The same request without the header returns 401. The event and the
 | --- | --- |
 | `docker compose -f docker-compose.release.yml ps` | Three services, all `Up (healthy)` |
 | Anonymous `/api/v1/health` | `{"status":"ok"}` |
-| Authenticated `/api/v1/health` | `status: ok`, `version: 0.1.14`, `tls.enabled: true` |
+| Authenticated `/api/v1/health` | `status: ok`, `version: 0.1.15`, `tls.enabled: true` |
 | `/api/v1/config` | 401 without a token, 200 with one |
 | `/` | 200, title `Level1Techs Event Horizon` |
 | `openssl s_client` on 5986 | `Verify return code: 0 (ok)` |
@@ -358,7 +358,8 @@ The same request without the header returns 401. The event and the
 ## 8. Windows client setup
 
 <!-- SCREENSHOTS: three images at 1600x900, Windows 11, cropped to the relevant
-     dialog. (1) Windows Helper page with the Native WEF tab open. (2) PowerShell
+     dialog. (1) Windows Helper page with the Windows agentless (native WEF)
+     option selected. (2) PowerShell
      running the generated setup script. (3) Event Viewer showing forwarded events
      under Forwarded Events. -->
 
@@ -366,14 +367,14 @@ The same request without the header returns 401. The event and the
 version-specific wording are to be captured on a real Windows endpoint, not
 written from memory.]*
 
-Native WEF is the default forwarder: it is agentless, because Windows' built-in
-Event Forwarding sends the events, so no third-party agent is installed. It
-needs the collector's OpenWEC sidecar. The selector still offers the other
+Windows agentless (native WEF) is the default forwarder: Windows' built-in
+Event Forwarding sends the events, so no agent is installed on the endpoint.
+It needs the collector's OpenWEC sidecar. The selector still offers the other
 paths:
 
 | Forwarder | Agent on Windows? | Needs OpenWEC sidecar? | Best for |
 | --- | --- | --- | --- |
-| **Native WEF (default)** | none (built-in) | yes | always-on machines |
+| **Windows agentless (native WEF)** (default) | none (built-in) | yes | always-on machines |
 | PowerShell | none, but a scheduled task | no | quick tests / small setups |
 | nxlog | yes | no | mixed environments |
 | Fluent Bit | yes | no | existing Fluent pipelines |
@@ -382,8 +383,9 @@ paths:
 The helper pages in the web UI generate the scripts, and each script embeds the
 collector address from `WELC_PUBLIC_URL`. In outline:
 
-- **Native WEF: issue the client certificate first.** In **Windows Helper**
-  with **Native WEF** selected (the default), enter the machine's FQDN and
+- **Windows agentless (native WEF): issue the client certificate first.** In
+  **Windows Helper** with **Windows agentless (native WEF)** selected (the
+  default), enter the machine's FQDN and
   download the `.pfx` and its one-time password before downloading the setup
   script. Save them next to the script as `wef-client.pfx` and
   `wef-client.password`; the script imports them.
@@ -396,10 +398,11 @@ collector address from `WELC_PUBLIC_URL`. In outline:
   fingerprint. If you import it by hand, download
   `GET /api/v1/config/ca-cert`, compare the SHA-256 fingerprint with
   `/api/v1/config/tls`, then import it into `Cert:\LocalMachine\Root`.
-- **Point WEF at the collector.** In **Windows Helper → Native WEF**, enter the
+- **Point WEF at the collector.** In **Windows Helper → Windows agentless
+  (native WEF)**, enter the
   machine's FQDN, download the `.pfx` and its password, and run the script. It
   creates the subscription with `WELC_WEF_HOSTNAME` and presents the client
-  certificate issued by the collector CA. Native WEF does not work without the
+  certificate issued by the collector CA. Windows agentless (native WEF) does not work without the
   OpenWEC sidecar.
 
 The end-to-end proof is an event from that machine appearing under **Events** in
@@ -440,7 +443,7 @@ contains `tar`:
 
 ```bash
 cd /opt/eventhorizon
-image=ghcr.io/level1techs/eventhorizon:0.1.14   # match EVENTHORIZON_VERSION
+image=ghcr.io/level1techs/eventhorizon:0.1.15   # match EVENTHORIZON_VERSION
 docker compose -f docker-compose.release.yml down
 
 for volume in eventhorizon_data eventhorizon_certs \
@@ -501,7 +504,7 @@ want the disk back.
 | `docs/NEW-HOST.md` | The condensed checklist, disk sizing, backup and restore detail |
 | `docs/DISTRIBUTION.md` | Tags, digests, pinned deployments, upgrades and backups |
 | `docs/CONFIGURATION.md` | Every setting, auth and TLS modes, the API, reverse proxy |
-| `docs/INGEST-FORWARDERS.md` | Native WEF, the PowerShell forwarder, NXLog, Winlogbeat |
+| `docs/INGEST-FORWARDERS.md` | Windows agentless (native WEF), the PowerShell forwarder, NXLog, Winlogbeat |
 | `docs/WINDOWS-AUDIT-POLICY.md` | Audit policy for Windows endpoints |
 | `docs/HOWTO-LOCAL-MODEL.md` | A local llama.cpp model on one small GPU |
 | `SECURITY.md` | The deployment model and how to report a problem |

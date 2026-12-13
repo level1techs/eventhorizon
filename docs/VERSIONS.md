@@ -1,6 +1,6 @@
 # Version record
 
-What Event Horizon 0.1.14 is built from and runs on, recorded on 2026-12-12.
+What Event Horizon 0.1.15 is built from and runs on, recorded on 2026-12-13.
 Support windows come from the upstream schedules named in each section, as
 published on that date. **Unverified** marks what could not be checked.
 Update this file whenever a pin changes.
@@ -9,9 +9,9 @@ Update this file whenever a pin changes.
 
 | Where | Version |
 | --- | --- |
-| `Dockerfile`, `openwec/Dockerfile.bridge` (`ARG VERSION`, image label `org.opencontainers.image.version`) | 0.1.14 |
-| `WELC_VERSION` default (reported by `GET /api/v1`, and by `GET /api/v1/health` to signed-in callers) | 0.1.14 |
-| `frontend/package.json` `version` | 0.1.14 |
+| `Dockerfile`, `openwec/Dockerfile.bridge` (`ARG VERSION`, image label `org.opencontainers.image.version`) | 0.1.15 |
+| `WELC_VERSION` default (reported by `GET /api/v1`, and by `GET /api/v1/health` to signed-in callers) | 0.1.15 |
+| `frontend/package.json` `version` | 0.1.15 |
 | Published image tags | the repository tag without the leading `v`; the workflow passes it as `VERSION` to the collector and bridge builds |
 
 ## Published images
@@ -66,7 +66,7 @@ The OpenWEC wrapper does not build upstream OpenWEC. It starts from the digest
 below and copies three files into it. The OpenWEC binary inside therefore has
 the upstream version, revision and platform pin (v0.3.0 below), while the
 published wrapper image carries the Event Horizon release labels:
-`org.opencontainers.image.version` is `0.1.14`, set by the release workflow.
+`org.opencontainers.image.version` is `0.1.15`, set by the release workflow.
 
 ## Python
 

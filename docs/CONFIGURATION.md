@@ -30,7 +30,7 @@ changed. `docker compose -f docker-compose.release.yml restart` does not apply t
 | `WELC_CORS_ORIGINS` | empty | Comma-separated origins allowed to call the API from other sites. Empty means same-origin only (no CORS headers). `*` allows any origin but disables credentialed CORS (browsers forbid combining them); set explicit origins to allow credentials. |
 | `WELC_API_DOCS` | `false` | Serve the interactive API docs at `/docs`, `/redoc` and `/openapi.json`. They are public when enabled. |
 | `WELC_FORWARDED_ALLOW_IPS` | `127.0.0.1` | Peers whose `X-Forwarded-For` / `X-Forwarded-Proto` headers are trusted: comma-separated addresses or CIDR ranges, or `*` for any. See "Behind a reverse proxy". |
-| `WELC_VERSION` | `0.1.14` | Version string reported by `/api/v1`, `GET /api/v1/config` and, to signed-in callers, `/api/v1/health`. Usually left alone. |
+| `WELC_VERSION` | `0.1.15` | Version string reported by `/api/v1`, `GET /api/v1/config` and, to signed-in callers, `/api/v1/health`. Usually left alone. |
 
 ### Identity
 
@@ -59,11 +59,11 @@ Every helper response reports `token_required`, whether this collector requires 
 
 The Linux helper is distro-aware: Debian/Ubuntu hosts get journald + snoopy + the shipper, while Arch/CachyOS/Fedora and other systemd distros automatically use journald-only mode. See `docs/LINUX-HELPER.md` for the distro matrix, preflight/rollback behaviour, snoopy limitations, uninstall, and troubleshooting.
 
-The Windows Helper's default forwarder is native WEF: it is agentless, because Windows' built-in Event Forwarding sends the events, so no third-party agent is installed. It is also the evidence-grade path: Windows keeps a per-subscription bookmark, so a busy channel is not cut short. It requires the collector's OpenWEC sidecar, which receives the WEF traffic on port 5986; native WEF does not work without it. The built-in PowerShell forwarder needs no extra software or sidecar but remains lossy: every five minutes it reads at most the newest 500 events per channel, so a busier channel loses the older ones. The other options (nxlog, Fluent Bit, Winlogbeat) install a third-party agent and post directly to the ingest endpoint.
+The Windows Helper's default forwarder is Windows agentless (native WEF): Windows' built-in Event Forwarding sends the events, so no agent is installed on the endpoint. It is also the evidence-grade path: Windows keeps a per-subscription bookmark, so a busy channel is not cut short. It requires the collector's OpenWEC sidecar, which receives the WEF traffic on port 5986; Windows agentless (native WEF) does not work without it. The built-in PowerShell forwarder needs no extra software or sidecar but remains lossy: every five minutes it reads at most the newest 500 events per channel, so a busier channel loses the older ones. The other options (nxlog, Fluent Bit, Winlogbeat) install a third-party agent and post directly to the ingest endpoint.
 
 | Forwarder | Agent on Windows? | Needs OpenWEC sidecar? | Best for |
 | --- | --- | --- | --- |
-| **Native WEF (default)** | none (built-in) | yes | always-on machines |
+| **Windows agentless (native WEF)** (default) | none (built-in) | yes | always-on machines |
 | PowerShell | none, but a scheduled task | no | quick tests / small setups |
 | nxlog | yes | no | mixed environments |
 | Fluent Bit | yes | no | existing Fluent pipelines |

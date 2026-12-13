@@ -931,7 +931,7 @@ async def get_windows_helper(
     request: Request,
     computer: str = Query(None, description="Target computer hostname"),
     profile: str = Query("baseline", description="Sysmon profile: hardened selects the hardened overlay; anything else uses the byte-exact standard config"),
-    forwarder: str = Query(DEFAULT_FORWARDER, description="Forwarder: wef (default, agentless native WEF), powershell, winlogbeat, nxlog, or fluentbit"),
+    forwarder: str = Query(DEFAULT_FORWARDER, description="Forwarder: wef (default, Windows agentless (native WEF)), powershell, winlogbeat, nxlog, or fluentbit"),
 ):
     _refuse_collector_ip(request)
     address = _collector_address()

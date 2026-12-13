@@ -69,7 +69,7 @@ class Settings(BaseSettings):
     # Peers whose X-Forwarded-* headers uvicorn trusts (comma-separated, "*"
     # for any).  Loopback by default: a reverse proxy on the same host.
     forwarded_allow_ips: str = "127.0.0.1"
-    version: str = "0.1.14"
+    version: str = "0.1.15"
 
     # --- Identity -----------------------------------------------------------
     hostname: str = "eventhorizon"
