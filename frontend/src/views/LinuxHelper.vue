@@ -1,21 +1,40 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { getComputers, getLinuxHelper, getSetupVerification } from '@/api'
+import {
+  createIngestKey,
+  deleteIngestKey,
+  getComputers,
+  getIngestKeys,
+  getLinuxHelper,
+  getSetupVerification,
+  UnauthorizedError,
+} from '@/api'
 import type {
   ComputerResponse,
+  IngestKey,
   LinuxConfigResponse,
   SetupVerificationResponse,
 } from '@/types'
 import Panel from '@/components/Panel.vue'
 import Tabs from '@/components/Tabs.vue'
 import StatusPill from '@/components/StatusPill.vue'
+import EmptyState from '@/components/EmptyState.vue'
+import LoadingSpinner from '@/components/LoadingSpinner.vue'
 import { usePollWhileVisible } from '@/composables/usePollWhileVisible'
+import { fmtTime } from '@/composables/useTimezone'
 import { collectorBaseUrl } from '@/utils/collector'
 import { ingestTokenView } from '@/utils/ingestToken'
 
 const computers = ref<ComputerResponse[]>([])
 const selectedComputer = ref('')
 const profile = ref<'baseline' | 'investigate'>('baseline')
+
+const keys = ref<IngestKey[]>([])
+const keysEnvTokenSet = ref(true)
+const keysLoading = ref(true)
+const keysError = ref('')
+const revealed = ref<Record<number, boolean>>({})
+const keysWarning = computed(() => keys.value.length > 0 && !keysEnvTokenSet.value)
 
 const steps = ref([
   {
@@ -211,6 +230,51 @@ async function loadComputers() {
   }
 }
 
+let keysSeq = 0
+
+async function loadKeys() {
+  const seq = ++keysSeq
+  keysLoading.value = true
+  keysError.value = ''
+  try {
+    const res = await getIngestKeys()
+    if (seq !== keysSeq) return
+    keys.value = res.items ?? []
+    keysEnvTokenSet.value = res.env_token_set !== false
+  } catch (e) {
+    if (seq !== keysSeq) return
+    keysError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    if (seq === keysSeq) keysLoading.value = false
+  }
+}
+
+function toggleReveal(id: number) {
+  revealed.value = { ...revealed.value, [id]: !revealed.value[id] }
+}
+
+async function removeKey(k: IngestKey) {
+  const where = k.computer ? ` used by ${k.computer}` : ''
+  if (
+    !window.confirm(
+      `Delete ingest key #${k.id}${where}? Any machine still sending it will be rejected ` +
+        'with 401 on its next ingest.',
+    )
+  ) {
+    return
+  }
+  keysError.value = ''
+  try {
+    await deleteIngestKey(k.id)
+    const next = { ...revealed.value }
+    delete next[k.id]
+    revealed.value = next
+    await loadKeys()
+  } catch (e) {
+    keysError.value = e instanceof Error ? e.message : String(e)
+  }
+}
+
 // Only the latest request may land, so a slow answer cannot replace the
 // script for a newer selection.
 let generateSeq = 0
@@ -220,14 +284,49 @@ async function generateScript() {
   const key = selectionKey.value
   generating.value = true
   genError.value = ''
+  let created: IngestKey | null = null
   try {
-    const res = await getLinuxHelper({
+    try {
+      created = await createIngestKey({ quietUnauthorized: true })
+    } catch (e) {
+      if (!(e instanceof UnauthorizedError)) throw e
+      // Signed out: preview only; the public helper route is called without
+      // minting or embedding a key.
+    }
+    if (seq !== generateSeq) {
+      if (created) {
+        try {
+          await deleteIngestKey(created.id)
+        } catch {
+          /* best effort */
+        }
+      }
+      return
+    }
+    const params = {
       computer: selectedComputer.value || undefined,
       profile: profile.value,
-    })
+    }
+    let res: LinuxConfigResponse
+    try {
+      res = created
+        ? await getLinuxHelper({ ...params, key_id: created.id })
+        : await getLinuxHelper(params)
+    } catch (e) {
+      if (created) {
+        try {
+          await deleteIngestKey(created.id)
+        } catch {
+          /* best effort */
+        }
+        await loadKeys()
+      }
+      throw e
+    }
     if (seq !== generateSeq) return
     generated.value = res
     generatedFor.value = key
+    await loadKeys()
   } catch (e) {
     if (seq !== generateSeq) return
     genError.value = e instanceof Error ? e.message : String(e)
@@ -356,12 +455,17 @@ async function refreshVerification() {
 }
 
 // Re-check every 30 s while the tab is visible, and once when it becomes
-// visible again.
-usePollWhileVisible(() => void refreshVerification(), 30000)
+// visible again. Ingest keys refresh on the same poll so a key's machine
+// column fills in after the Linux host starts shipping.
+usePollWhileVisible(() => {
+  void refreshVerification()
+  void loadKeys()
+}, 30000)
 
 onMounted(() => {
   loadComputers()
   refreshVerification()
+  void loadKeys()
 })
 
 // Changing the target must immediately re-check the steps for that machine —
@@ -543,6 +647,88 @@ watch(selectedComputer, () => {
           <pre class="code-block" style="max-height: 420px; overflow: auto">{{ generated.script }}</pre>
           <button class="btn btn-sm" :disabled="scriptStale" @click="copyText(generated.script, 'script')">{{ copiedKey === 'script' ? 'Copied!' : 'Copy' }}</button>
         </div>
+      </div>
+    </Panel>
+
+    <Panel
+      title="Ingest keys"
+      subtitle="Per-machine keys accepted by the collector; the machine fills in on first use"
+    >
+      <template #actions>
+        <span class="muted" style="font-size: 0.78rem">{{ keys.length }} keys</span>
+        <button type="button" class="btn btn-sm" :disabled="keysLoading" @click="loadKeys">
+          Refresh
+        </button>
+      </template>
+
+      <div v-if="keysError" class="alert alert-error" role="alert">{{ keysError }}</div>
+      <div v-if="keysWarning" class="alert alert-warn" role="status">
+        <strong>Ingest now requires a token for every forwarder.</strong>
+        The shared/bridge path needs <code class="mono">WELC_INGEST_TOKEN</code> set; otherwise
+        every forwarder needs its own per-machine key.
+      </div>
+
+      <LoadingSpinner v-if="keysLoading && keys.length === 0" label="Loading ingest keys…" />
+      <EmptyState
+        v-else-if="keys.length === 0"
+        title="No per-machine keys yet"
+        body="Press Generate Script while signed in to mint a key and embed it in the Linux script."
+      />
+      <div v-else class="data-table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Key</th>
+              <th>Machine</th>
+              <th class="nowrap">Created</th>
+              <th class="nowrap">Last used</th>
+              <th class="nowrap">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="k in keys" :key="k.id" :data-key-id="k.id">
+              <td>
+                <div class="row" style="gap: 6px; flex-wrap: nowrap">
+                  <input
+                    class="mono ingest-key-input"
+                    :type="revealed[k.id] ? 'text' : 'password'"
+                    :value="k.key"
+                    readonly
+                    autocomplete="off"
+                    spellcheck="false"
+                    aria-label="Ingest key"
+                    style="max-width: 300px"
+                  />
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-ghost"
+                    @click="toggleReveal(k.id)"
+                  >
+                    {{ revealed[k.id] ? 'Hide' : 'Show' }}
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    @click="copyText(k.key, 'ingest-key-' + k.id)"
+                  >
+                    {{ copiedKey === 'ingest-key-' + k.id ? 'Copied!' : 'Copy' }}
+                  </button>
+                </div>
+              </td>
+              <td>
+                <span v-if="k.computer" class="mono">{{ k.computer }}</span>
+                <span v-else class="muted">Not used yet</span>
+              </td>
+              <td class="nowrap">{{ fmtTime(k.created_at) }}</td>
+              <td class="nowrap">{{ fmtTime(k.last_used_at) }}</td>
+              <td class="nowrap">
+                <button type="button" class="btn btn-sm btn-ghost" @click="removeKey(k)">
+                  Delete
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </Panel>
 

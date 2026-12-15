@@ -35,6 +35,8 @@ import type {
   FindingResponse,
   FindingStatus,
   HealthResponse,
+  IngestKey,
+  IngestKeyListResponse,
   IocDisclaimer,
   IocListResponse,
   IocMatchListResponse,
@@ -680,12 +682,33 @@ export function issueWefClientCert(hostname: string): Promise<WefClientCertRespo
 export function getLinuxHelper(params: {
   computer?: string
   profile?: 'baseline' | 'investigate'
+  key_id?: number | null
 } = {}): Promise<LinuxConfigResponse> {
   const q = buildQuery({
     computer: params.computer,
     profile: params.profile,
+    key_id: params.key_id,
   })
   return fetchApi<LinuxConfigResponse>(`/helper/linux${q}`)
+}
+
+/** Per-machine ingest keys (admin-only). */
+export function getIngestKeys(): Promise<IngestKeyListResponse> {
+  return fetchApi<IngestKeyListResponse>('/config/ingest-keys')
+}
+
+export function createIngestKey(
+  options: { quietUnauthorized?: boolean } = {},
+): Promise<IngestKey & { status: string }> {
+  return fetchApi<IngestKey & { status: string }>('/config/ingest-keys', {
+    method: 'POST',
+    body: JSON.stringify({}),
+    quietUnauthorized: options.quietUnauthorized,
+  })
+}
+
+export function deleteIngestKey(id: number): Promise<{ status: string }> {
+  return fetchApi<{ status: string }>(`/config/ingest-keys/${id}`, { method: 'DELETE' })
 }
 
 export function getStats(): Promise<StatsResponse> {

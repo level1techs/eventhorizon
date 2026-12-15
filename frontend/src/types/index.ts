@@ -606,6 +606,25 @@ export interface LinuxConfigResponse {
   token_required?: boolean
   token_delivery?: string
   instructions: string[]
+  /** Per-machine key embedded in the script, or null (shared/preview). */
+  key_id?: number | null
+}
+
+/** One accepted per-machine ingest key (GET /api/v1/config/ingest-keys). */
+export interface IngestKey {
+  id: number
+  key: string
+  /** First machine that used the key; null until used. */
+  computer: string | null
+  created_at: string
+  last_used_at: string | null
+}
+
+export interface IngestKeyListResponse {
+  items: IngestKey[]
+  total: number
+  /** Whether the shared WELC_INGEST_TOKEN is also accepted. */
+  env_token_set: boolean
 }
 
 /** Result of POST /api/v1/llm/test. */
