@@ -1,0 +1,1 @@
+import{Ct as e,ht as t,kt as n,ln as r,sn as i,vt as a}from"./_plugin-vue_export-helper-DBNuIf6M.js";var o={class:`loading-state`},s=e({__name:`LoadingSpinner`,props:{size:{default:`md`},label:{default:`Loading…`}},setup(e){return(s,c)=>(n(),a(`div`,o,[t(`span`,{class:i([`spinner`,e.size]),"aria-hidden":`true`},null,2),t(`span`,null,r(e.label),1)]))}});export{s as t};

@@ -92,6 +92,12 @@ function keyInputs(w: ReturnType<typeof mount>) {
   return w.findAll('input.ingest-key-input')
 }
 
+function panelByTitle(w: ReturnType<typeof mount>, title: string) {
+  const panel = w.findAll('section.panel').find((p) => p.find('h2').text() === title)
+  if (!panel) throw new Error(`panel ${title} not found`)
+  return panel
+}
+
 function buttonIn(row: ReturnType<typeof mount>, text: string) {
   const button = row.findAll('button').find((b) => b.text() === text)
   if (!button) throw new Error(`button ${text} not found`)
@@ -225,5 +231,64 @@ describe('Linux Helper ingest keys', () => {
     expect(api.deleteIngestKey).toHaveBeenCalledWith(KEY_NEW.id)
     expect(api.getIngestKeys).toHaveBeenCalledTimes(2)
     expect(w.text()).toContain('Could not generate the script: collector unavailable')
+  })
+
+  it('adds a larger Generate Script CTA at the end of the Steps panel with the same handler', async () => {
+    const w = await mountPage()
+    const generateButtons = w
+      .findAll('button')
+      .filter((b) => b.text().includes('Generate Script'))
+    expect(generateButtons).toHaveLength(2)
+    expect(generateButtons[0].classes()).not.toContain('btn-lg')
+
+    const steps = panelByTitle(w, 'Steps')
+    const cta = steps.find('button.btn-primary.btn-lg')
+    expect(cta.exists()).toBe(true)
+    expect(cta.text()).toContain('Generate Script')
+    expect(steps.findAll('button.btn-primary.btn-lg')).toHaveLength(1)
+    // The CTA is the last control in the Steps panel, after the step content.
+    const stepButtons = steps.findAll('button')
+    expect(stepButtons[stepButtons.length - 1].element).toBe(cta.element)
+
+    await cta.trigger('click')
+    await flushPromises()
+
+    expect(api.createIngestKey).toHaveBeenCalledWith({ quietUnauthorized: true })
+    expect(api.getLinuxHelper).toHaveBeenCalledWith({
+      computer: undefined,
+      profile: 'baseline',
+      key_id: KEY_NEW.id,
+    })
+    expect(w.text()).toContain('Included in the generated script')
+  })
+
+  it('removes script copy buttons while keeping explanations, script text and key copy', async () => {
+    const w = await mountPage()
+    const steps = panelByTitle(w, 'Steps')
+    expect(steps.text()).toContain('journald is systemd')
+    expect(steps.findAll('pre.code-block').length).toBeGreaterThanOrEqual(2)
+    expect(steps.findAll('button').some((b) => /^(Copy|Copied!)$/.test(b.text()))).toBe(false)
+
+    await w.findAll('button').find((b) => b.text().includes('Generate Script'))!.trigger('click')
+    await flushPromises()
+
+    const generatedPanel = panelByTitle(w, 'Generated script')
+    expect(generatedPanel.find('pre.code-block').text()).toContain('echo configured')
+    expect(generatedPanel.text()).toContain('Deterministic per input')
+    expect(
+      generatedPanel.findAll('button').some((b) => /^(Copy|Copied!)$/.test(b.text())),
+    ).toBe(false)
+
+    const uninstallPanel = panelByTitle(w, 'Uninstall')
+    expect(uninstallPanel.find('pre.code-block').text()).toBe(
+      'sudo bash event-horizon-configure-linux.sh --uninstall',
+    )
+    expect(uninstallPanel.findAll('button').some((b) => /^(Copy|Copied!)$/.test(b.text()))).toBe(
+      false,
+    )
+
+    // The key value copy in Ingest keys is not a script copy and stays.
+    const keyRow = panelByTitle(w, 'Ingest keys').find('[data-key-id="1"]')
+    expect(keyRow.findAll('button').some((b) => b.text() === 'Copy')).toBe(true)
   })
 })

@@ -578,18 +578,12 @@ watch(selectedComputer, () => {
 
         <div>
           <span class="eyebrow-label">Bash command</span>
-          <div class="copy-row" style="margin-top: 6px">
-            <pre class="code-block">{{ activeStepData.command }}</pre>
-            <button class="btn btn-sm" @click="copyText(activeStepData.command, 'cmd')">{{ copiedKey === 'cmd' ? 'Copied!' : 'Copy' }}</button>
-          </div>
+          <pre class="code-block" style="margin-top: 6px">{{ activeStepData.command }}</pre>
         </div>
 
         <div>
           <span class="eyebrow-label">Verification</span>
-          <div class="copy-row" style="margin-top: 6px">
-            <pre class="code-block">{{ activeStepData.verify }}</pre>
-            <button class="btn btn-sm" @click="copyText(activeStepData.verify, 'verify')">{{ copiedKey === 'verify' ? 'Copied!' : 'Copy' }}</button>
-          </div>
+          <pre class="code-block" style="margin-top: 6px">{{ activeStepData.verify }}</pre>
         </div>
 
         <div class="row">
@@ -602,6 +596,33 @@ watch(selectedComputer, () => {
             Next →
           </button>
         </div>
+      </div>
+
+      <div
+        class="stack"
+        style="
+          gap: 10px;
+          margin-top: 20px;
+          padding-top: 16px;
+          border-top: 1px solid var(--border);
+        "
+      >
+        <div>
+          <strong>Ready to configure this machine?</strong>
+          <p class="muted" style="margin: 4px 0 0; font-size: 0.82rem">
+            Generate a pre-filled setup script for the computer and profile selected above. It
+            applies these steps on the Linux machine and verifies delivery to the collector.
+          </p>
+        </div>
+        <button
+          class="btn btn-primary btn-lg"
+          style="width: 100%; padding: 14px 24px; font-size: 1rem; font-weight: 600"
+          :disabled="generating"
+          @click="generateScript"
+        >
+          <span v-if="generating" class="spinner sm"></span>
+          Generate Script
+        </button>
       </div>
     </Panel>
 
@@ -643,10 +664,7 @@ watch(selectedComputer, () => {
             </button>
           </dd>
         </dl>
-        <div class="copy-row">
-          <pre class="code-block" style="max-height: 420px; overflow: auto">{{ generated.script }}</pre>
-          <button class="btn btn-sm" :disabled="scriptStale" @click="copyText(generated.script, 'script')">{{ copiedKey === 'script' ? 'Copied!' : 'Copy' }}</button>
-        </div>
+        <pre class="code-block" style="max-height: 420px; overflow: auto">{{ generated.script }}</pre>
       </div>
     </Panel>
 
@@ -741,12 +759,7 @@ watch(selectedComputer, () => {
         <code class="mono">/etc/ld.so.preload</code> line on Debian, reverts auditd only if this
         helper enabled it, and restores the backed-up <code class="mono">journald.conf</code>.
       </p>
-      <div class="copy-row">
-        <pre class="code-block">sudo bash event-horizon-configure-linux.sh --uninstall</pre>
-        <button class="btn btn-sm" @click="copyText('sudo bash event-horizon-configure-linux.sh --uninstall', 'uninstall')">
-          {{ copiedKey === 'uninstall' ? 'Copied!' : 'Copy' }}
-        </button>
-      </div>
+      <pre class="code-block">sudo bash event-horizon-configure-linux.sh --uninstall</pre>
       <p class="muted" style="margin-bottom: 0">
         If you no longer have the script, download it again from this page — the uninstall path
         does not need the collector to be reachable.
