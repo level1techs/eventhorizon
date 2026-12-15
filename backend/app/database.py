@@ -297,11 +297,18 @@ async def init_db():
         # Append-only triage history with its hash chain (app.history).
         await apply_history_migrations(db)
         await apply_ioc_soft_delete(db)
+        # Per-machine ingest keys (the ingest accept list).
+        await apply_ingest_key_migrations(db)
 
         await db.commit()
         if found_version < SCHEMA_VERSION:
             await db.execute(f"PRAGMA user_version = {int(SCHEMA_VERSION)}")
             logger.info("Database schema version set to %s (was %s)", SCHEMA_VERSION, found_version)
+
+        # Load the ingest-key snapshot for authentication and redaction.
+        from app import ingest_keys
+
+        await ingest_keys.refresh(db)
 
         # Appends history rows in its own transaction, so it runs after every
         # migration above has committed.
@@ -624,4 +631,28 @@ async def apply_ioc_soft_delete(db):
         )
     if revived:
         await db.execute("UPDATE iocs SET deleted_at = NULL WHERE deleted_at IS NOT NULL AND active = 1")
+    await db.commit()
+
+
+# --- Per-machine ingest keys ---------------------------------------------------
+# One row per accepted ingest key.  The key is stored in clear because the
+# admin UI lists keys and reveals them on demand, and ingest compares the
+# presented bearer token directly.  computer is filled on first use (NULL
+# until then); created_at / last_used_at are SQLite UTC text like the other
+# tables.  No foreign keys, so deleting a key revokes it without touching
+# events or computers.
+_INGEST_KEY_SQL = """
+CREATE TABLE IF NOT EXISTS ingest_keys (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    token TEXT NOT NULL UNIQUE,
+    computer TEXT,
+    created_at TEXT DEFAULT (datetime('now')),
+    last_used_at TEXT
+);
+"""
+
+
+async def apply_ingest_key_migrations(db):
+    """Idempotently create the per-machine ingest-key accept list."""
+    await db.executescript(_INGEST_KEY_SQL)
     await db.commit()

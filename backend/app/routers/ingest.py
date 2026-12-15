@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Request, HTTPException
+from app import ingest_keys
 from app.bodylimit import BodyTooLarge, read_body
 from app.config import settings
 from app.database import get_db
@@ -67,6 +68,43 @@ async def _touch_last_seen(db, source, source_type):
         (source, method, "linux" if method == "journald" else None)
     )
 
+
+def _machine_text(value) -> str:
+    """A payload field as a machine name, or '' for non-scalar values."""
+    if value is None or isinstance(value, (dict, list)):
+        return ""
+    return str(value).strip()
+
+
+def _first_machine(body) -> str:
+    """First machine name in an ingest body, for per-key use tracking.
+
+    Mirrors how the handler reads the sender: heartbeat uses
+    ``source_computer`` or ``computer``; probe lookup uses
+    ``source_computer``; event shapes use ``source_computer`` (falling back to
+    ``computer``) on the first event that names one.
+    """
+    if isinstance(body, dict):
+        if body.get("heartbeat") or body.get("type") == "heartbeat":
+            return _machine_text(body.get("source_computer") or body.get("computer"))
+        if body.get("probe_lookup"):
+            return _machine_text(body.get("source_computer"))
+        events = body.get("events") if isinstance(body.get("events"), list) else [body]
+    elif isinstance(body, list):
+        events = body
+    else:
+        return ""
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        name = event.get("source_computer")
+        if name is None and "source_computer" not in event:
+            name = event.get("computer")
+        text = _machine_text(name)
+        if text:
+            return text
+    return ""
+
 @router.post(
     "/events/ingest",
     summary="Ingest Events",
@@ -106,6 +144,12 @@ async def ingest_events(request: Request):
         # A JSON-escaped lone surrogate cannot be stored by SQLite.
         body, scrubbed = scrub_surrogates(body)
         text_replaced = text_replaced or scrubbed
+
+    # Record which machine used a per-machine key.  One call after parsing
+    # covers every shape below; the shared env token has no key id.
+    await ingest_keys.record_use(
+        getattr(request.state, "ingest_key_id", None), _first_machine(body)
+    )
 
     # --- Heartbeat support --------------------------------------------------
     # A shipper that is alive but has no new events to send (quiet journal)

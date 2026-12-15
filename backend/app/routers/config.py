@@ -13,7 +13,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 
-from app import auth, history, search, tlsutil, wefcert
+from app import auth, history, ingest_keys, search, tlsutil, wefcert
 from app.config import env_llm_api_key, env_llm_defaults, env_retention_defaults, settings
 from app.database import db_path_from_url, get_db
 from app.bodylimit import MAX_BATCH_BYTES
@@ -792,15 +792,16 @@ def _render_or_409(render, /, *args, **kwargs):
 def _helper_token(request: Request) -> tuple[str, bool]:
     """The ingest token for this caller, and whether the collector requires one.
 
-    The token is revealed only to an authenticated (or open-mode) caller. The
-    requirement is the collector's state and is reported to every caller: it
-    is not a secret, and a script generated without a required token must say
-    so instead of failing later.
+    The shared token is revealed only to an authenticated (or open-mode)
+    caller.  ``token_required`` is the collector's state (the shared env token
+    or any accepted per-machine key) and is reported to every caller: a script
+    generated without a required token must say so instead of failing later.
     """
+    required = auth.ingest_auth_required()
     token = settings.ingest_token or ""
     if getattr(request.state, "authenticated", False):
-        return token, bool(token)
-    return "", bool(token)
+        return token, required
+    return "", required
 
 
 # ---- Sysmon configuration profiles ----------------------------------------
@@ -1081,11 +1082,28 @@ async def get_linux_helper(
     request: Request,
     computer: str = Query(None, description="Target computer hostname"),
     profile: str = Query("baseline", description="Profile: baseline or investigate"),
+    key_id: int | None = Query(
+        None, description="Per-machine ingest key id to embed (authenticated callers only)"
+    ),
 ):
     _refuse_collector_ip(request)
     address = _collector_address()
     ip, port, scheme = address.http.host, address.http.port, address.http.scheme
     token, token_required = _helper_token(request)
+    embedded_key_id: int | None = None
+    if key_id is not None and getattr(request.state, "authenticated", False):
+        db = await get_db()
+        try:
+            row = await (await db.execute(
+                "SELECT id, token FROM ingest_keys WHERE id = ?", (key_id,)
+            )).fetchone()
+        finally:
+            await db.close()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Ingest key not found")
+        token = str(row["token"])
+        token_required = True
+        embedded_key_id = int(row["id"])
     script = _render_or_409(
         generate_linux_script,
         collector_ip=ip,
@@ -1110,7 +1128,74 @@ async def get_linux_helper(
         # The bash script carries the token for authenticated callers and
         # writes it to a 0600 env file; signed-out copies exit 3.
         "token_delivery": "embedded",
+        # The per-machine key embedded in this script, or null (shared/preview).
+        "key_id": embedded_key_id,
     }
+
+
+@router.get(
+    "/config/ingest-keys",
+    summary="List Ingest Keys",
+    description=(
+        "List the per-machine ingest keys accepted by the collector. `computer` is the "
+        "first machine that used the key (null until used); `last_used_at` is updated at "
+        "most once a minute. Admin-only; the list includes the key values so the UI can "
+        "show them on demand. `env_token_set` says whether the shared WELC_INGEST_TOKEN "
+        "is also accepted."
+    ),
+)
+async def list_ingest_keys():
+    db = await get_db()
+    try:
+        items = await ingest_keys.list_keys(db)
+    finally:
+        await db.close()
+    return {
+        "items": items,
+        "total": len(items),
+        "env_token_set": bool(settings.ingest_token),
+    }
+
+
+@router.post(
+    "/config/ingest-keys",
+    status_code=201,
+    summary="Create Ingest Key",
+    description=(
+        "Mint a new per-machine ingest key and add it to the accept list. The key is "
+        "returned here and in the list; forwarders send it as "
+        "`Authorization: Bearer <key>`. Admin-only. The Linux Helper calls this before "
+        "generating a script with the new key embedded."
+    ),
+)
+async def create_ingest_key():
+    db = await get_db()
+    try:
+        record = await ingest_keys.create(db)
+    finally:
+        await db.close()
+    logger.info("Ingest key %s created", record["id"])
+    return {"status": "ok", **record}
+
+
+@router.delete(
+    "/config/ingest-keys/{key_id}",
+    summary="Delete Ingest Key",
+    description=(
+        "Revoke a per-machine ingest key. Any machine still sending it is rejected "
+        "with 401 on its next ingest. Admin-only; immediate, no undo."
+    ),
+)
+async def delete_ingest_key(key_id: int):
+    db = await get_db()
+    try:
+        deleted = await ingest_keys.delete(db, key_id)
+    finally:
+        await db.close()
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Ingest key not found")
+    logger.info("Ingest key %s deleted", key_id)
+    return {"status": "ok"}
 
 
 # /stats is polled by every open dashboard; it counts the whole events table,
@@ -1316,12 +1401,12 @@ def _tls_check(expiry: dict) -> dict:
 
 
 def _ingest_auth_check(rejections: dict) -> dict:
-    if not settings.ingest_token:
+    if not auth.ingest_auth_required():
         return {"name": "ingest_auth", "status": "ok", "detail": "no ingest token required"}
     if rejections["count"]:
         detail = (
             f"{rejections['count']} rejected ingest tokens since start, last at "
-            f"{rejections['last_at']}; check WELC_INGEST_TOKEN on forwarders and the bridge"
+            f"{rejections['last_at']}; check WELC_INGEST_TOKEN, accepted keys, and the bridge"
         )
         return {"name": "ingest_auth", "status": "warn", "detail": detail}
     return {"name": "ingest_auth", "status": "ok", "detail": "no rejected tokens since start"}
@@ -1404,7 +1489,7 @@ async def health(request: Request):
         },
         "auth": {"mode": auth_state["mode"], "enabled": auth_state["enabled"]},
         "ingest_auth": {
-            "token_set": bool(settings.ingest_token),
+            "token_set": auth.ingest_auth_required(),
             "rejected": rejections["count"],
             "last_rejected_at": rejections["last_at"],
         },

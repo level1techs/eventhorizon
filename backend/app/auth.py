@@ -6,9 +6,11 @@ Two independent mechanisms live here:
   explicit public allow-list.  It supports a bearer token, HTTP Basic, or
   either (``WELC_AUTH_MODE``), and is enabled automatically as soon as at
   least one credential is configured.
-* **Ingest authentication** is optional and applies only to
-  ``POST /api/v1/events/ingest``.  Windows endpoints forward events without
-  credentials by default; setting ``WELC_INGEST_TOKEN`` turns the check on.
+* **Ingest authentication** is optional and applies to
+  ``POST /api/v1/events/ingest`` and the bulk routes.  Windows endpoints
+  forward events without credentials by default; setting ``WELC_INGEST_TOKEN``
+  or adding a per-machine ingest key turns the check on.  A request may
+  present the shared environment token or any accepted key.
 
 The middleware is registered in ``main.py``.  Keeping the allow-list and the
 credential checks here (rather than in each router) means new routers are
@@ -24,6 +26,7 @@ from datetime import datetime, timezone
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
+from app import ingest_keys
 from app.config import settings
 
 logger = logging.getLogger(__name__)
@@ -268,11 +271,30 @@ def is_public(path: str, method: str = "GET") -> bool:  # noqa: ARG001 - method 
     return any(path.startswith(prefix) for prefix in PUBLIC_PREFIXES)
 
 
-def _valid_ingest_token(request: Request) -> bool:
+def ingest_auth_required() -> bool:
+    """True when ingest needs a credential: the shared token or any key."""
+    return bool(settings.ingest_token) or ingest_keys.any_keys()
+
+
+def _ingest_credential(request: Request) -> tuple[bool, int | None]:
+    """Match a bearer credential to the shared token or an accepted key.
+
+    Returns ``(accepted, key_id)``.  ``key_id`` is the matched row in
+    ``ingest_keys``, or None for the shared ``WELC_INGEST_TOKEN`` (and when
+    the credential is rejected), so the handler can record the machine that
+    used a per-machine key.
+    """
     scheme, value = _authorization_value(request)
     if scheme != "bearer" or not value:
-        return False
-    return _secure_eq(value, settings.ingest_token)
+        return False, None
+    if settings.ingest_token and _secure_eq(value, settings.ingest_token):
+        return True, None
+    key_id = ingest_keys.match(value)
+    return (key_id is not None), key_id
+
+
+def _valid_ingest_token(request: Request) -> bool:
+    return _ingest_credential(request)[0]
 
 
 def record_ingest_rejection() -> None:
@@ -322,9 +344,12 @@ async def auth_middleware(request: Request, call_next):
     _scrub_query_credentials(request)
 
     # Ingest token gate.  This is independent of admin auth: the endpoint is
-    # public, but when WELC_INGEST_TOKEN is set the forwarder must present it.
-    if path == INGEST_PATH and request.method == "POST" and settings.ingest_token:
-        if not _valid_ingest_token(request):
+    # public, but when WELC_INGEST_TOKEN is set or any per-machine key is
+    # accepted the forwarder must present a credential.  The matched key id is
+    # passed to the handler so it can record which machine used that key.
+    if path == INGEST_PATH and request.method == "POST" and ingest_auth_required():
+        accepted, key_id = _ingest_credential(request)
+        if not accepted:
             record_ingest_rejection()
             return JSONResponse(
                 status_code=401,
@@ -336,6 +361,7 @@ async def auth_middleware(request: Request, call_next):
                 },
                 headers={"Cache-Control": "no-store"},
             )
+        request.state.ingest_key_id = key_id
 
     scheme = verified_scheme(request)
     if scheme is not None:

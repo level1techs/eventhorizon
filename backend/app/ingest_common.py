@@ -143,7 +143,8 @@ MIN_PASSWORD_LENGTH = 12
 
 
 def secrets_to_redact() -> list[str]:
-    """The configured ingest token, admin token and admin password."""
+    """The configured ingest token, accepted keys, admin token and password."""
+    from app import ingest_keys
     from app.config import settings
 
     found = set()
@@ -153,6 +154,9 @@ def secrets_to_redact() -> list[str]:
         (settings.admin_password, MIN_PASSWORD_LENGTH),
     ):
         if value and len(value) >= minimum:
+            found.add(value)
+    for value in ingest_keys.tokens():
+        if value and len(value) >= MIN_TOKEN_LENGTH:
             found.add(value)
     # Longest first, so a secret that contains another is replaced whole.
     return sorted(found, key=len, reverse=True)

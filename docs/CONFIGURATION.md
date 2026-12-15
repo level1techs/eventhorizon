@@ -140,6 +140,33 @@ ignored (the log says so) and can be deleted. With neither, ingest is open and
 the startup log warns about it. Authenticated `/api/v1/health` counts rejected
 ingest tokens, so a forwarder or the bridge with the wrong token shows there.
 
+### Per-machine ingest keys
+
+Besides the shared `WELC_INGEST_TOKEN`, the collector keeps an accept list of
+per-machine ingest keys (`ehk_...`) in the `ingest_keys` table. Generate a
+Linux script from the Linux Helper while signed in: the UI calls
+`POST /api/v1/config/ingest-keys` and then renders the script with the new key
+embedded (`GET /api/v1/helper/linux?key_id=<id>`). The key is written to the
+host's `/etc/eventhorizon-linux.env`; the collector records the first machine
+that uses it as that key's `computer`.
+
+- **Enforcement:** ingest requires a credential while `WELC_INGEST_TOKEN` is
+  set **or** at least one key is accepted. Any accepted key or the shared
+  token opens ingest; neither opens the admin API. Keep `WELC_INGEST_TOKEN`
+  set so the native WEF bridge and any shared-token forwarders keep working;
+  otherwise all forwarders need a per-machine key.
+- **Where the list lives:** the Linux Helper page lists keys, reveals them on
+  demand, shows the machine associated with each key and lets you delete one.
+  The API is admin-only: `GET /api/v1/config/ingest-keys`,
+  `POST /api/v1/config/ingest-keys`, `DELETE /api/v1/config/ingest-keys/{id}`.
+- **Rotation:** keys cannot be edited. Delete the old key (while ingest auth is
+  required, any machine still presenting it gets `401` on its next ingest) and
+  generate a new script from the Linux Helper, which mints and embeds a fresh
+  key. If `WELC_INGEST_TOKEN` is unset, deleting the last accepted key leaves
+  ingest open until the next key is created.
+- Accepted keys are also included in ingest redaction, so a key that appears
+  in a shell history or journal line is stored as `[redacted]`.
+
 ### TLS
 
 | Variable | Default | Effect |
@@ -1449,10 +1476,13 @@ is served.
 | `GET` | `/api/v1/config/ca-cert` | public | Download the CA PEM. |
 | `GET` | `/api/v1/config/ca-info` | public | CA SHA-1/SHA-256 fingerprints and the CA PEM URL (WEF `IssuerCA`). |
 | `POST` | `/api/v1/config/wef-client-cert` | admin | Issue a per-machine WEF client certificate as a password-protected PFX. |
+| `GET` | `/api/v1/config/ingest-keys` | admin | List per-machine ingest keys with the machine that first used each key, timestamps and `env_token_set`. |
+| `POST` | `/api/v1/config/ingest-keys` | admin | Mint a new per-machine ingest key (`ehk_...`) and add it to the accept list. |
+| `DELETE` | `/api/v1/config/ingest-keys/{key_id}` | admin | Revoke a per-machine ingest key immediately (404 if missing). |
 | `POST` | `/api/v1/llm/test` | admin | Probe the configured endpoint. |
 | `GET` | `/api/v1/health` | public | `ok` / `busy` (200) or `error` (503); authenticated callers also get TLS days left, rejected ingest tokens, LLM reachability and the history heads. |
 | `GET` | `/api/v1/config/windows-helper` | public | Onboarding script. It never contains the ingest token; authenticated (or open-mode) callers get the token in the response, to save as `ingest.token` next to the script (`token_delivery: file`). `token_required` is reported to everyone. |
-| `GET` | `/api/v1/config/linux-helper` | public | Onboarding script for Linux. The ingest token is embedded only for authenticated (or open-mode) callers (`token_delivery: embedded`); `token_required` is reported to everyone. |
+| `GET` | `/api/v1/config/linux-helper` | public | Onboarding script for Linux. The ingest token is embedded only for authenticated (or open-mode) callers (`token_delivery: embedded`); `token_required` is reported to everyone. With `?key_id=<id>` (authenticated only) that per-machine key is embedded instead and `key_id` is echoed in the response. |
 | `GET` | `/api/v1/config/laptop-script` | admin | On-demand PowerShell forwarder for laptops. Admin-only because the response includes the ingest token; the script itself never embeds it (`token_delivery: file`). |
 
 

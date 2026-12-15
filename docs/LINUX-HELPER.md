@@ -409,12 +409,16 @@ The generated script embeds:
   port written out (`https://events.example.com:443`). While
   `WELC_PUBLIC_URL` is unset, the endpoint answers 409 instead of a script.
 - `COLLECTOR_TOKEN` — the ingest token, embedded only for authenticated (or
-  open-mode) helper requests. The token is written to the env file mode 0600.
-  The script itself then still contains it: a successful install ends by
-  asking you to delete the script.
-- `TOKEN_REQUIRED` — `1` when the collector requires an ingest token. The
-  helper response reports the same value as `token_required` to every caller,
-  with `token_delivery: embedded`. A script downloaded without the token from a
+  open-mode) helper requests. This is the shared `WELC_INGEST_TOKEN`, or the
+  per-machine key when the request carries `?key_id=<id>` (the Linux Helper
+  page mints one with `POST /api/v1/config/ingest-keys` before generating the
+  script). The token is written to the env file mode 0600. The script itself
+  then still contains it: a successful install ends by asking you to delete the
+  script.
+- `TOKEN_REQUIRED` — `1` when the collector requires an ingest token (the
+  shared token is set or any per-machine key is accepted). The helper response
+  reports the same value as `token_required` to every caller, with
+  `token_delivery: embedded`. A script downloaded without the token from a
   collector that requires one exits with code 3 before preflight and changes
   nothing; sign in and download it again.
 - The profile chosen on the Linux Helper page. `investigate` also edits
@@ -422,6 +426,19 @@ The generated script embeds:
   `snoopy.filter_chain = exclude_spawns_of:snoopy`); `baseline` leaves
   snoopy's configuration alone. Neither rollback nor `--uninstall` restores
   that file.
+
+### Per-machine ingest keys
+
+Generating a Linux script while signed in mints a new per-machine key
+(`ehk_...`) and embeds it in the script instead of the shared token. After the
+first ingest from the host, the collector records that host's name against the
+key (visible in the Linux Helper key list). Deleting a key removes it from the
+accept list immediately; while ingest auth is required any machine still
+presenting it gets `401`. Rotate by deleting the old key and downloading a new
+script. Keep `WELC_INGEST_TOKEN` set while the native WEF bridge or
+shared-token forwarders exist: when keys are accepted without it, every
+ingest forwarder needs a credential (and deleting the last key with no env
+token reopens ingest).
 
 Shipper tuning can be done in the env file:
 
