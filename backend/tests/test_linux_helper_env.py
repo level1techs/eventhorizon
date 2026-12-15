@@ -13,6 +13,7 @@ keeps `VAR=value function` assignments exported, which was the trap).
 import http.server
 import json
 import os
+import pty
 import shutil
 import stat
 import subprocess
@@ -158,6 +159,117 @@ class PreflightTokenCheckTest(unittest.TestCase):
         self.assertLess(preflight.index("health_check ||"), preflight.index("token_check || token_check_rc=$?"))
         self.assertIn('if [ "$token_check_rc" -eq 3 ]; then', preflight)
         self.assertLess(script.index("\npreflight\n"), script.index("MUTATION_STARTED=1"))
+
+
+def function_body(script, name):
+    """Source of a plain bash function (no heredoc)."""
+    start = script.index(name + "() {\n")
+    end = script.index("\n}\n", start) + 3
+    return script[start:end]
+
+
+@unittest.skipUnless(BASH and shutil.which("python3"), "bash and python3 are needed")
+class PromptForIngestTokenTest(unittest.TestCase):
+    """The rejected/missing-key prompt: TTY only, validates before continuing."""
+
+    def setUp(self):
+        self.server = http.server.HTTPServer(("127.0.0.1", 0), _FakeIngest)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.url = "http://127.0.0.1:%d/api/v1/events/ingest" % self.server.server_address[1]
+        self.script = generate_linux_script(collector_ip="192.0.2.10", token=TOKEN)
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def program(self, url=None):
+        return "\n".join([
+            "set -u",
+            "COLLECTOR_URL='" + (url or self.url) + "'",
+            "COLLECTOR_TOKEN='tok-wrong'",
+            "LOCAL_HOSTNAME='host1'",
+            "TOKEN_REQUIRED=1",
+            function_body(self.script, "token_check"),
+            function_body(self.script, "prompt_for_ingest_token"),
+            "rc=0",
+            "prompt_for_ingest_token || rc=$?",
+            'echo "prompt_rc=$rc"',
+            'echo "token=$COLLECTOR_TOKEN"',
+        ])
+
+    def env(self):
+        return {k: v for k, v in os.environ.items() if k != "EH_COLLECTOR_TOKEN"}
+
+    def run_with_pty(self, keys, program=None, timeout=30):
+        master, slave = pty.openpty()
+        proc = subprocess.Popen(
+            [BASH, "-c", program or self.program()],
+            stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, env=self.env(),
+        )
+        os.close(slave)
+        try:
+            os.write(master, keys.encode())
+            out, err = proc.communicate(timeout=timeout)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            os.close(master)
+        return proc.returncode, out, err
+
+    def test_non_tty_prints_instructions_and_fails_without_blocking(self):
+        result = subprocess.run(
+            [BASH, "-c", self.program()], env=self.env(),
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("prompt_rc=1", result.stdout)
+        self.assertIn("token=tok-wrong", result.stdout)
+        self.assertIn("Linux Helper -> Generate Script", result.stderr)
+        self.assertIn("Ingest keys -> Show -> Copy", result.stderr)
+        self.assertIn("No terminal is attached", result.stderr)
+        self.assertIn("Nothing was changed", result.stderr)
+
+    def test_pty_accepts_a_pasted_key(self):
+        code, out, err = self.run_with_pty(TOKEN + "\n")
+        self.assertEqual(code, 0, err)
+        self.assertIn("prompt_rc=0", out)
+        self.assertIn("token=" + TOKEN, out)
+        self.assertIn("Linux Helper -> Generate Script", err)
+        self.assertIn("Ingest keys -> Show -> Copy", err)
+        self.assertIn("ingest token: accepted", out)
+
+    def test_pty_rejects_a_bad_key_and_reprompts(self):
+        code, out, err = self.run_with_pty("tok-pasted.first\n" + TOKEN + "\n")
+        self.assertEqual(code, 0, err)
+        self.assertIn("prompt_rc=0", out)
+        self.assertIn("token=" + TOKEN, out)
+        self.assertIn("That key was rejected, check you copied the full key and try again.", err)
+
+    def test_pty_rejects_characters_outside_the_key_charset(self):
+        code, out, err = self.run_with_pty("bad key!\n" + TOKEN + "\n")
+        self.assertEqual(code, 0, err)
+        self.assertIn("prompt_rc=0", out)
+        self.assertIn("token=" + TOKEN, out)
+        self.assertIn("characters an ingest key cannot contain", err)
+
+    def test_pty_blank_input_aborts_without_changing_the_token(self):
+        code, out, err = self.run_with_pty("\n")
+        self.assertEqual(code, 0, err)
+        self.assertIn("prompt_rc=1", out)
+        self.assertIn("token=tok-wrong", out)
+        self.assertIn("No key pasted; aborting. Nothing was changed.", err)
+
+    def test_pty_connection_error_does_not_loop_for_another_key(self):
+        code, out, err = self.run_with_pty(
+            TOKEN + "\n",
+            program=self.program(url="http://127.0.0.1:1/api/v1/events/ingest"),
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIn("prompt_rc=1", out)
+        self.assertIn("did not answer an ingest check", err)
 
 
 class NoTokenOnCommandLinesTest(unittest.TestCase):

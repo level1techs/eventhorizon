@@ -150,6 +150,79 @@ describe('Linux Helper ingest keys', () => {
     expect(w.text()).toContain('requires a token for every forwarder')
   })
 
+  it('warns when keys exist and a Linux computer has no matching key', async () => {
+    api.getComputers.mockResolvedValue({
+      items: [
+        { id: 1, hostname: 'laptop-01', os: 'linux' },
+        { id: 2, hostname: 'server-01', os: 'linux' },
+        { id: 3, hostname: 'WIN-01', os: 'windows' },
+      ],
+      total: 3,
+    })
+    api.getIngestKeys.mockResolvedValue(listResponse([KEY_ONE]))
+    const w = await mountPage()
+    const panel = panelByTitle(w, 'Ingest keys')
+    const warning = panel
+      .findAll('.alert-warn')
+      .find((node) => node.text().includes('Pre-existing computers'))
+    expect(warning).toBeTruthy()
+    const text = warning!.text().replace(/\s+/g, ' ')
+    expect(text).toContain(
+      "Pre-existing computers don't have a key configured. They will also need to have their script re-generated to use a key.",
+    )
+    expect(text).toContain('1 Linux computer(s) with no per-machine key recorded: server-01')
+    expect(text).toContain(
+      'A newly generated script shows here as unkeyed until the host sends its first event.',
+    )
+    expect(text).toContain('Windows/WEF machines need no per-machine key')
+    expect(text).toContain('WELC_INGEST_TOKEN')
+    expect(text).not.toContain('laptop-01')
+    expect(text).not.toContain('WIN-01')
+  })
+
+  it('does not show the unkeyed warning when every Linux computer has a matching key', async () => {
+    api.getComputers.mockResolvedValue({
+      items: [{ id: 1, hostname: 'laptop-01', os: 'linux' }],
+      total: 1,
+    })
+    api.getIngestKeys.mockResolvedValue(listResponse([KEY_ONE]))
+    const w = await mountPage()
+    expect(w.text()).not.toContain("Pre-existing computers don't have a key configured.")
+  })
+
+  it('does not show the unkeyed warning when there are no keys', async () => {
+    api.getComputers.mockResolvedValue({
+      items: [{ id: 2, hostname: 'server-01', os: 'linux' }],
+      total: 1,
+    })
+    api.getIngestKeys.mockResolvedValue(listResponse([]))
+    const w = await mountPage()
+    expect(w.text()).not.toContain("Pre-existing computers don't have a key configured.")
+  })
+
+  it('refreshes the computer list on the 30 s poll so the warning clears', async () => {
+    const intervalSpy = vi.spyOn(globalThis, 'setInterval')
+    api.getComputers.mockResolvedValue({
+      items: [{ id: 2, hostname: 'server-01', os: 'linux' }],
+      total: 1,
+    })
+    api.getIngestKeys.mockResolvedValue(listResponse([KEY_ONE]))
+    const w = await mountPage()
+    expect(w.text()).toContain("Pre-existing computers don't have a key configured.")
+    expect(api.getComputers).toHaveBeenCalledTimes(1)
+
+    const poll = intervalSpy.mock.calls.find(([, ms]) => ms === 30000)
+    expect(poll).toBeTruthy()
+    api.getIngestKeys.mockResolvedValue(
+      listResponse([{ ...KEY_ONE, computer: 'server-01' }]),
+    )
+    ;(poll![0] as () => void)()
+    await flushPromises()
+
+    expect(api.getComputers).toHaveBeenCalledTimes(2)
+    expect(w.text()).not.toContain("Pre-existing computers don't have a key configured.")
+  })
+
   it('toggles a key between hidden and shown with Show / Hide', async () => {
     const w = await mountPage()
     const row = w.find('[data-key-id="1"]')

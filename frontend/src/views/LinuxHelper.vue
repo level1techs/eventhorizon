@@ -35,6 +35,20 @@ const keysLoading = ref(true)
 const keysError = ref('')
 const revealed = ref<Record<number, boolean>>({})
 const keysWarning = computed(() => keys.value.length > 0 && !keysEnvTokenSet.value)
+// Linux computers the key list has never seen use a key. `keys[].computer`
+// is filled on first ingest, so a freshly generated script shows here as
+// unkeyed until the host ships its first event.
+const keyedHosts = computed(
+  () =>
+    new Set(
+      keys.value
+        .map((k) => k.computer)
+        .filter((name): name is string => !!name),
+    ),
+)
+const unkeyedLinux = computed(() =>
+  computers.value.filter((c) => !keyedHosts.value.has(c.hostname)),
+)
 
 const steps = ref([
   {
@@ -455,11 +469,13 @@ async function refreshVerification() {
 }
 
 // Re-check every 30 s while the tab is visible, and once when it becomes
-// visible again. Ingest keys refresh on the same poll so a key's machine
-// column fills in after the Linux host starts shipping.
+// visible again. Ingest keys and the computer list refresh on the same poll
+// so a key's machine column fills in and the unkeyed-host warning clears
+// after the Linux host starts shipping.
 usePollWhileVisible(() => {
   void refreshVerification()
   void loadKeys()
+  void loadComputers()
 }, 30000)
 
 onMounted(() => {
@@ -684,6 +700,19 @@ watch(selectedComputer, () => {
         <strong>Ingest now requires a token for every forwarder.</strong>
         The shared/bridge path needs <code class="mono">WELC_INGEST_TOKEN</code> set; otherwise
         every forwarder needs its own per-machine key.
+      </div>
+      <div v-if="keys.length > 0 && unkeyedLinux.length > 0" class="alert alert-warn" role="status">
+        <strong>Pre-existing computers don't have a key configured. They will also need to have their script re-generated to use a key.</strong>
+        <div style="margin-top: 4px">
+          {{ unkeyedLinux.length }} Linux computer(s) with no per-machine key recorded:
+          <span class="mono">{{ unkeyedLinux.map((c) => c.hostname).join(', ') }}</span>.
+          A newly generated script shows here as unkeyed until the host sends its first event.
+        </div>
+        <div style="margin-top: 4px">
+          <strong>Windows/WEF machines need no per-machine key</strong> — they authenticate with
+          their client certificate via OpenWEC — and <code class="mono">WELC_INGEST_TOKEN</code>
+          must stay set for the bridge.
+        </div>
       </div>
 
       <LoadingSpinner v-if="keysLoading && keys.length === 0" label="Loading ingest keys…" />

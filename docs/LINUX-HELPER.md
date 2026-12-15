@@ -108,10 +108,12 @@ Before any mutation the script checks, in order:
 3. **Package manager** — only in Debian full mode.
 4. **Collector reachability** — `GET <collector>/api/v1/health` must return
    2xx.
-5. **Ingest token** — a probe lookup for a random id, which needs the ingest
-   token and only reads. A token the collector rejects stops the script with
-   exit code 3, before the journald, snoopy and auditd changes that used to
-   happen before verification noticed it.
+5. **Ingest key** — a probe lookup for a random id, which needs the ingest
+   token/key and only reads. If the collector rejects it, an interactive run
+   (a terminal is attached) prints how to mint and copy a key in the Event
+   Horizon UI, prompts for the pasted key, verifies it, and continues. A
+   non-interactive run prints the same instructions and exits with code 3,
+   before the journald, snoopy and auditd changes.
 6. **Self-ingest** — the collector host is resolved and compared with this
    machine. Loopback (`127.0.0.1`/`::1`/`localhost`), this machine's hostname
    or FQDN, any local interface address, and the kernel's `local` route all
@@ -391,6 +393,34 @@ install the collector CA: for a collector that serves its own certificate, add
 the CA from `GET /api/v1/config/ca-cert` to the host's trust store first. The
 script aborts before changing anything, so it is safe to retry.
 
+### The collector rejects the ingest key
+
+Preflight sends a read-only probe lookup with the script's embedded ingest
+key. If the collector answers 401/403, nothing on the host has been changed
+yet, and the script offers to replace the key without a new download:
+
+- **Interactive terminal** (`sudo bash eventhorizon-configure-linux.sh`): it
+  prints the instructions to open **Linux Helper → Generate Script** (which
+  mints a new key) and **Ingest keys → Show → Copy** in the Event Horizon UI,
+  then prompts `Paste the ingest key (blank to abort):`. Paste the full key.
+  The script rejects characters outside `A-Z a-z 0-9 . _ ~ + / = -`, re-runs
+  the probe, and asks again if the collector still answers 401/403. Once it is
+  accepted, the normal install writes the key to
+  `/etc/eventhorizon-linux.env` (mode 0600) and restarts
+  `eventhorizon-ship-journal.service`; a re-run on an already-installed host
+  switches it to the new key. A blank line aborts with nothing changed.
+- **No terminal** (automation, or `bash < event-horizon-configure-linux.sh`):
+  it prints the same instructions and exits with code 3 without reading stdin
+  and without changing anything. Run the script interactively, or download a
+  new script while signed in.
+- **A script generated while signed out** (no embedded token when the
+  collector requires one) takes the same prompt. Without a terminal it exits
+  with code 3 before preflight; with a terminal, paste a key there too.
+- **The systemd shipper never prompts.** It has no terminal; on a later
+  401/403 it holds the events, logs `shipper stalled: the collector rejected
+  the ingest token`, and retries once a minute. Re-run the script to update
+  the env file (or generate and run a new script).
+
 ### Self-ingest
 
 If you run the helper **on the collector host**, the host's journal is shipped
@@ -419,8 +449,9 @@ The generated script embeds:
   shared token is set or any per-machine key is accepted). The helper response
   reports the same value as `token_required` to every caller, with
   `token_delivery: embedded`. A script downloaded without the token from a
-  collector that requires one exits with code 3 before preflight and changes
-  nothing; sign in and download it again.
+  collector that requires one prompts for a pasted key when a terminal is
+  attached; without a terminal it exits with code 3 before preflight and
+  changes nothing. Sign in and download it again, or paste a key from the UI.
 - The profile chosen on the Linux Helper page. `investigate` also edits
   `/etc/snoopy.ini` in full mode (`snoopy.syslog_priority = LOG_INFO`,
   `snoopy.filter_chain = exclude_spawns_of:snoopy`); `baseline` leaves
@@ -439,6 +470,13 @@ script. Keep `WELC_INGEST_TOKEN` set while the native WEF bridge or
 shared-token forwarders exist: when keys are accepted without it, every
 ingest forwarder needs a credential (and deleting the last key with no env
 token reopens ingest).
+
+The Linux Helper page warns when Linux computers have no per-machine key
+recorded: those hosts need their script re-generated and re-run to switch
+them to a key. A newly generated script shows there as unkeyed until the host
+sends its first event. Windows/WEF machines need no per-machine key — they
+authenticate with their client certificate via OpenWEC on port 5986 (mutual
+TLS) — but `WELC_INGEST_TOKEN` must stay set for the bridge.
 
 Shipper tuning can be done in the env file:
 

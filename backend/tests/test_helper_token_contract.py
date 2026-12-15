@@ -171,6 +171,9 @@ class ScriptsStopWithoutARequiredTokenTest(unittest.TestCase):
                                     env=env, stdin=subprocess.DEVNULL, timeout=60)
         self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
         self.assertIn("requires an ingest token", result.stderr)
+        self.assertIn("Linux Helper -> Generate Script", result.stderr)
+        self.assertIn("Ingest keys -> Show -> Copy", result.stderr)
+        self.assertIn("No terminal is attached", result.stderr)
         self.assertNotIn("Preflight (no changes yet)", result.stdout)
 
 

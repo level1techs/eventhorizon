@@ -9,7 +9,8 @@ collector is a small HTTP server in this process. The script itself has no
 test switches.
 
 Cases (critique MC9, layer 1):
-* a wrong token changes nothing;
+* a wrong token changes nothing, and without a TTY exits 3 with the paste instructions;
+* a rejected token pasted on a TTY is accepted, written to the env file and installed;
 * a failure at verification on a first run removes everything it added;
 * a failure at verification on a second run leaves the first install as it
   was, byte for byte, with the shipper running again;
@@ -19,6 +20,7 @@ import glob
 import http.server
 import json
 import os
+import pty
 import shutil
 import stat
 import subprocess
@@ -33,6 +35,9 @@ from app.linux_helper import generate_linux_script
 GOOD_TOKEN = "tok-e2e.good"
 # The collector accepts both, so a second run can install a different env file.
 SECOND_TOKEN = "tok-e2e.second"
+# Pasted at the interactive prompt after a rejected script token.
+PASTED_TOKEN = "ehk_pasted-e2e_key.0123456789"
+ACCEPTED_TOKENS = (GOOD_TOKEN, SECOND_TOKEN, PASTED_TOKEN)
 JOURNALD_CONF = Path("/etc/systemd/journald.conf")
 PRELOAD = Path("/etc/ld.so.preload")
 FAKE_SNOOPY = "/usr/local/lib/libsnoopy-test.so"
@@ -135,7 +140,7 @@ class _Collector(http.server.BaseHTTPRequestHandler):
     def do_POST(self):  # noqa: N802 - http.server API
         length = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(length) or b"{}")
-        if self.headers.get("Authorization") not in ("Bearer " + GOOD_TOKEN, "Bearer " + SECOND_TOKEN):
+        if self.headers.get("Authorization") not in tuple("Bearer " + t for t in ACCEPTED_TOKENS):
             self._reply(401, {"detail": "Invalid or missing ingest token"})
         elif isinstance(body, dict) and body.get("probe_lookup"):
             self._reply(200, {"found": True, "level": "info", "timestamp": "2026-12-10T00:00:00Z"})
@@ -209,7 +214,29 @@ class LinuxHelperEndToEndTest(unittest.TestCase):
         path = Path(self.tmp.name) / "setup.sh"
         path.write_text(script)
         return subprocess.run(["bash", str(path), "--force", *args], env=self.env,
-                              capture_output=True, text=True, timeout=300)
+                              capture_output=True, text=True, timeout=300,
+                              stdin=subprocess.DEVNULL)
+
+    def run_script_with_pty(self, keys, *, token=GOOD_TOKEN):
+        script = generate_linux_script(collector_ip="127.0.0.1",
+                                       collector_port=str(self.server.server_address[1]),
+                                       token=token, scheme="http")
+        path = Path(self.tmp.name) / "setup.sh"
+        path.write_text(script)
+        master, slave = pty.openpty()
+        proc = subprocess.Popen(["bash", str(path), "--force"], env=self.env,
+                                stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True)
+        os.close(slave)
+        try:
+            os.write(master, keys.encode())
+            stdout, stderr = proc.communicate(timeout=300)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            os.close(master)
+        return proc.returncode, stdout, stderr
 
     def snapshot(self):
         files = list(INSTALLED) + [JOURNALD_CONF, STATE_DIR / "install-state"]
@@ -230,6 +257,28 @@ class LinuxHelperEndToEndTest(unittest.TestCase):
         self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
         self.assert_nothing_installed()
         self.assertFalse([call for call in self.calls() if call.startswith("apt-get")])
+
+    def test_a_rejected_token_without_a_tty_exits_3_with_instructions(self):
+        result = self.run_script(token="tok-e2e.wrong")
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertIn("rejected this script's ingest key", result.stderr)
+        self.assertIn("Linux Helper -> Generate Script", result.stderr)
+        self.assertIn("Ingest keys -> Show -> Copy", result.stderr)
+        self.assertIn("No terminal is attached", result.stderr)
+        self.assert_nothing_installed()
+
+    def test_a_rejected_key_pasted_on_a_terminal_is_written_to_the_env_file(self):
+        code, stdout, stderr = self.run_script_with_pty(
+            "ehk_wrong-e2e_key\n" + PASTED_TOKEN + "\n", token="tok-e2e.wrong")
+        self.assertEqual(code, 0, stdout + stderr)
+        self.assertIn("Linux Helper -> Generate Script", stderr)
+        self.assertIn("Ingest keys -> Show -> Copy", stderr)
+        self.assertIn("That key was rejected, check you copied the full key and try again.", stderr)
+        self.assertIn("ingest token: accepted", stdout)
+        env_text = Path("/etc/eventhorizon-linux.env").read_text()
+        self.assertIn("EH_COLLECTOR_TOKEN=" + PASTED_TOKEN, env_text)
+        self.assertTrue((self.state / "active").exists())
+        self.assertIn("systemctl restart eventhorizon-ship-journal.service", self.calls())
 
     def test_failure_at_verify_on_a_first_run_removes_everything(self):
         _Collector.mode = "fail-verify"
