@@ -174,7 +174,7 @@ A bare `openssl s_client` or `curl` probe against `:5986` presents no client
 certificate, so OpenWEC logs warnings such as `NoCertificatesPresented` and
 drops the connection. That is expected mutual-TLS behaviour, not a fault: the
 probe proves the server certificate and CA chain only. To verify the WEF path
-end to end, present a client certificate issued from the collector CA (Windows
+end to end, present a client certificate issued by the collector client CA (Windows
 Helper → Native WEF).
 
 ## 4. Ingest authentication

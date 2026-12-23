@@ -20,6 +20,7 @@ import hashlib
 import ipaddress
 import logging
 import os
+import re
 import ssl
 import threading
 from datetime import datetime, timedelta, timezone
@@ -36,6 +37,7 @@ from app.endpoint import WEF_HOSTNAME_FILE, configured_address
 logger = logging.getLogger(__name__)
 
 CA_COMMON_NAME = "Event Horizon Collector CA"
+CA_CLIENT_COMMON_NAME = "Event Horizon Collector Client CA"
 CA_VALIDITY_DAYS = 3650
 SERVER_VALIDITY_DAYS = 365
 # In auto mode a server certificate this close to expiry is reissued, at
@@ -44,6 +46,10 @@ RENEW_BEFORE_DAYS = 30
 
 _GEN_LOCK = threading.Lock()
 _STATUS_CACHE: dict = {"key": None, "value": None}
+# Certificate directories already warned about legacy single-CA mode, so the
+# daily certificate pass does not repeat the warning every day.
+_LEGACY_WARNED: set[str] = set()
+_DNS_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 # The HTTPS listener's SSL context (WELC_WEB_TLS), registered by the launcher,
 # and the certificate it serves.  A renewal is loaded into the same context.
 _LISTENER: dict = {"context": None, "cert": None, "key": None, "loaded": None}
@@ -60,13 +66,30 @@ def _resolve(name: str) -> Path:
 def cert_paths() -> dict[str, Path]:
     ca = _resolve(settings.tls_ca_file)
     # The CA private key sits next to the CA certificate as ca-key.pem, the
-    # layout certificate directories from earlier revisions already use.
+    # layout certificate directories from earlier revisions already use.  The
+    # client CA signs only per-machine WEF client certificates; it is never
+    # trusted as a TLS root by guests.
     return {
         "cert": _resolve(settings.tls_cert_file),
         "key": _resolve(settings.tls_key_file),
         "ca": ca,
         "ca_key": ca.parent / "ca-key.pem",
+        "client_ca": ca.parent / "client-ca.pem",
+        "client_ca_key": ca.parent / "client-ca-key.pem",
     }
+
+
+def client_ca_paths() -> dict:
+    """The CA that signs WEF client certificates, and whether it is split.
+
+    A separate ``client-ca.pem`` next to the server CA means split mode.  With
+    no client CA the legacy single-CA layout applies: client certificates are
+    signed by the server CA, exactly as earlier releases did.
+    """
+    paths = cert_paths()
+    if paths["client_ca"].is_file() or paths["client_ca_key"].is_file():
+        return {"cert": paths["client_ca"], "key": paths["client_ca_key"], "split": True}
+    return {"cert": paths["ca"], "key": paths["ca_key"], "split": False}
 
 
 def _mode() -> str:
@@ -75,6 +98,11 @@ def _mode() -> str:
         logger.warning("Unknown WELC_TLS_MODE=%r; falling back to 'auto'", settings.tls_mode)
         return "auto"
     return mode
+
+
+def tls_mode() -> str:
+    """The effective TLS mode: ``auto``, ``provided`` or ``off``."""
+    return _mode()
 
 
 def _apply_key_group(path: Path) -> None:
@@ -260,6 +288,116 @@ def _required_san_strings() -> list[str]:
     return unique
 
 
+def parse_name_constraints(value) -> list[str]:
+    """Parse and validate DNS name-constraint entries.
+
+    Accepts the comma-separated environment value (``str``) or a list of
+    names (the reissue API).  DNS syntax only: IP addresses are refused with
+    an explicit message because Windows does not reliably enforce IP name
+    constraints and the collector issues DNS names.  Returns lower-cased,
+    de-duplicated names in their original order.
+    """
+    if isinstance(value, str):
+        entries = value.split(",")
+    elif isinstance(value, (list, tuple)):
+        entries = list(value)
+    elif value is None:
+        entries = []
+    else:
+        raise ValueError("CA name constraints must be a comma-separated string or a list of DNS names")
+
+    names: list[str] = []
+    seen: set[str] = set()
+    for raw in entries:
+        if not isinstance(raw, str):
+            raise ValueError("each CA name constraint must be a DNS name string")
+        text = raw.strip()
+        if not text:
+            continue
+        try:
+            ipaddress.ip_address(text)
+        except ValueError:
+            pass
+        else:
+            raise ValueError(
+                f"CA name constraint {text!r} is an IP address; name constraints are DNS-only "
+                "(use DNS names, not IP addresses)"
+            )
+        name = text.lower()
+        if (
+            name.startswith(".")
+            or name.endswith(".")
+            or len(name) > 253
+            or not all(_DNS_LABEL.fullmatch(label) for label in name.split("."))
+        ):
+            raise ValueError(
+                f"CA name constraint {text!r} is not a valid DNS name "
+                "(letters, digits and hyphens in labels, dots between labels)"
+            )
+        if name not in seen:
+            seen.add(name)
+            names.append(name)
+    return names
+
+
+def required_dns_sans() -> list[str]:
+    """The DNS names the server certificate must carry, without the IP:SANs."""
+    names: list[str] = []
+    for item in _required_san_strings():
+        kind, _, value = item.partition(":")
+        if kind == "DNS":
+            names.append(value)
+    return names
+
+
+def _dns_name_covered(name: str, constraints: list[str]) -> bool:
+    """True when ``name`` equals or is a subdomain of a permitted DNS subtree."""
+    candidate = name.strip().rstrip(".").lower()
+    for constraint in constraints:
+        allowed = constraint.strip().rstrip(".").lower()
+        if allowed and (candidate == allowed or candidate.endswith("." + allowed)):
+            return True
+    return False
+
+
+def uncovered_required_dns_sans(constraints: list[str]) -> list[str]:
+    """Required server DNS SANs not covered by ``constraints``."""
+    return [name for name in required_dns_sans() if not _dns_name_covered(name, constraints)]
+
+
+def validate_ca_scope(domains) -> list[str]:
+    """Validate a requested CA scope and the server names it must cover."""
+    parsed = parse_name_constraints(domains)
+    if not parsed:
+        raise ValueError("CA name constraints need at least one permitted DNS name")
+    missing = uncovered_required_dns_sans(parsed)
+    if missing:
+        raise ValueError(
+            "the requested CA name constraints do not cover these required server DNS names: "
+            + ", ".join(missing)
+            + " (include them in the permitted list, or add them to the server certificate names first)"
+        )
+    return parsed
+
+
+def cert_name_constraints(cert: x509.Certificate) -> list[str] | None:
+    """Permitted DNS names of a certificate's NameConstraints, or None.
+
+    None means the certificate carries no NameConstraints extension at all.
+    """
+    try:
+        extension = cert.extensions.get_extension_for_class(x509.NameConstraints)
+    except x509.ExtensionNotFound:
+        return None
+    permitted = extension.value.permitted_subtrees
+    names: list[str] = []
+    if permitted:
+        for name in permitted:
+            if isinstance(name, x509.DNSName):
+                names.append(name.value)
+    return names
+
+
 def _subject_alt_names() -> list[x509.GeneralName]:
     names: list[x509.GeneralName] = []
     for item in _required_san_strings():
@@ -303,12 +441,12 @@ def _missing_required_sans(cert: x509.Certificate) -> list[str]:
     return missing
 
 
-def _generate_ca(ca_path: Path, ca_key_path: Path) -> None:
-    logger.info("TLS: generating collector CA (RSA-4096, %d years)", CA_VALIDITY_DAYS // 365)
+def _build_ca(common_name: str, constraints: list[str] | None = None):
+    """Build a CA key and self-signed certificate; constraints are DNS-only."""
     key = rsa.generate_private_key(public_exponent=65537, key_size=4096)
-    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, CA_COMMON_NAME)])
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
     now = datetime.now(timezone.utc)
-    cert = (
+    builder = (
         x509.CertificateBuilder()
         .subject_name(subject)
         .issuer_name(subject)
@@ -335,23 +473,58 @@ def _generate_ca(ca_path: Path, ca_key_path: Path) -> None:
             x509.SubjectKeyIdentifier.from_public_key(key.public_key()),
             critical=False,
         )
-        .sign(key, hashes.SHA256())
     )
-    # Owner-only: the CA key signs server and client certificates, which only
-    # the backend does.  OpenWEC shares the certificate directory but needs
-    # just ca.pem and the server key, so the CA key gets no group access.
+    if constraints:
+        builder = builder.add_extension(
+            x509.NameConstraints(
+                permitted_subtrees=[x509.DNSName(name) for name in constraints],
+                excluded_subtrees=None,
+            ),
+            critical=True,
+        )
+    return key, builder.sign(key, hashes.SHA256())
+
+
+def _generate_ca(
+    ca_path: Path, ca_key_path: Path, constraints: list[str] | None = None
+) -> None:
+    logger.info(
+        "TLS: generating collector CA (RSA-4096, %d years%s)",
+        CA_VALIDITY_DAYS // 365,
+        f", DNS constraints: {', '.join(constraints)}" if constraints else "",
+    )
+    key, cert = _build_ca(CA_COMMON_NAME, constraints)
+    # Owner-only: the CA key signs server certificates, which only the
+    # backend does.  OpenWEC shares the certificate directory but needs just
+    # ca.pem and the server key, so the CA key gets no group access.
     _write(ca_key_path, _pem_key(key), 0o600)
     _write(ca_path, _pem_cert(cert), 0o644)
 
 
-def _generate_server_cert(
-    cert_path: Path, key_path: Path, ca_path: Path, ca_key_path: Path
-) -> None:
-    common_name = _expected_common_name()
-    logger.info("TLS: generating server certificate for %r", common_name)
-    ca_cert = x509.load_pem_x509_certificate(ca_path.read_bytes())
-    ca_key = serialization.load_pem_private_key(ca_key_path.read_bytes(), password=None)
+def _generate_client_ca(client_ca_path: Path, client_ca_key_path: Path) -> None:
+    logger.info(
+        "TLS: generating collector client CA (RSA-4096, %d years, unconstrained)",
+        CA_VALIDITY_DAYS // 365,
+    )
+    key, cert = _build_ca(CA_CLIENT_COMMON_NAME, None)
+    _write(client_ca_key_path, _pem_key(key), 0o600)
+    _write(client_ca_path, _pem_cert(cert), 0o644)
 
+
+def _build_server_cert(ca_cert: x509.Certificate, ca_key):
+    """Build the server key and leaf; refuse a leaf outside the CA's constraints."""
+    constraints = cert_name_constraints(ca_cert)
+    if constraints is not None:
+        missing = uncovered_required_dns_sans(constraints)
+        if missing:
+            raise ValueError(
+                "the collector CA's name constraints do not cover these required server DNS names: "
+                + ", ".join(missing)
+                + " (permitted: "
+                + (", ".join(constraints) if constraints else "none")
+                + ")"
+            )
+    common_name = _expected_common_name()
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
     now = datetime.now(timezone.utc)
@@ -396,9 +569,62 @@ def _generate_server_cert(
         )
         .sign(ca_key, hashes.SHA256())
     )
+    return key, cert
+
+
+def _generate_server_cert(
+    cert_path: Path, key_path: Path, ca_path: Path, ca_key_path: Path
+) -> None:
+    logger.info("TLS: generating server certificate for %r", _expected_common_name())
+    ca_cert = x509.load_pem_x509_certificate(ca_path.read_bytes())
+    ca_key = serialization.load_pem_private_key(ca_key_path.read_bytes(), password=None)
+    key, cert = _build_server_cert(ca_cert, ca_key)
     # OpenWEC (uid/gid 1000) must read this key: 0640 root:<key gid>.
     _write(key_path, _pem_key(key), 0o640, gid=True)
     _write(cert_path, _pem_cert(cert), 0o644)
+
+
+def _warn_legacy_single_ca(ca_path: Path, client_ca_path: Path) -> None:
+    key = str(ca_path)
+    if key in _LEGACY_WARNED:
+        return
+    _LEGACY_WARNED.add(key)
+    state = "unconstrained"
+    try:
+        existing = x509.load_pem_x509_certificate(ca_path.read_bytes())
+        constraints = cert_name_constraints(existing)
+        if constraints:
+            state = f"constraints: {', '.join(constraints)}"
+    except Exception:  # noqa: BLE001 - the warning is best-effort
+        pass
+    logger.warning(
+        "TLS: legacy single-CA mode: %s is missing; client certificates are signed by %s (%s). "
+        "Generate both CAs with POST /api/v1/config/tls/ca-scope while no computers are enrolled.",
+        client_ca_path,
+        ca_path,
+        state,
+    )
+
+
+def _warn_requested_constraints(ca_path: Path, requested: list[str]) -> None:
+    if not requested:
+        return
+    try:
+        existing = x509.load_pem_x509_certificate(ca_path.read_bytes())
+    except Exception:  # noqa: BLE001 - reported by the server-cert step if it matters
+        return
+    actual = cert_name_constraints(existing)
+    if actual is not None and sorted(actual) == sorted(requested):
+        return
+    current = "none" if not actual else ", ".join(actual)
+    logger.warning(
+        "TLS: WELC_TLS_CA_NAME_CONSTRAINTS=%s is not applied to the existing CA at %s "
+        "(current constraints: %s); an existing CA is never rotated. Reissue it with "
+        "POST /api/v1/config/tls/ca-scope while no computers are enrolled.",
+        ", ".join(requested),
+        ca_path,
+        current,
+    )
 
 
 def _ensure_auto(paths: dict[str, Path]) -> dict:
@@ -406,8 +632,11 @@ def _ensure_auto(paths: dict[str, Path]) -> dict:
     key_path = paths["key"]
     ca_path = paths["ca"]
     ca_key_path = paths["ca_key"]
+    client_ca_path = paths["client_ca"]
+    client_ca_key_path = paths["client_ca_key"]
 
     ca_generated = False
+    client_ca_generated = False
     server_generated = False
     server_missing: list[str] = []
 
@@ -432,11 +661,32 @@ def _ensure_auto(paths: dict[str, Path]) -> dict:
             "remove the CA certificate to generate a new CA."
         )
 
+    requested_constraints = parse_name_constraints(settings.tls_ca_name_constraints or "")
+
     if not ca_path.is_file():
+        # Fresh auto install: generate both CAs.  Validate the requested scope
+        # against the server names before writing anything.
+        if requested_constraints:
+            missing = uncovered_required_dns_sans(requested_constraints)
+            if missing:
+                raise ValueError(
+                    "the requested CA name constraints do not cover these required server DNS names: "
+                    + ", ".join(missing)
+                    + " (permitted: "
+                    + (", ".join(requested_constraints) if requested_constraints else "none")
+                    + ")"
+                )
         # Generate the key first so a crash between writes leaves us without a
         # CA cert and we can retry cleanly on the next boot.
-        _generate_ca(ca_path, ca_key_path)
+        _generate_ca(ca_path, ca_key_path, requested_constraints or None)
         ca_generated = True
+        _generate_client_ca(client_ca_path, client_ca_key_path)
+        client_ca_generated = True
+        _LEGACY_WARNED.discard(str(ca_path))
+    else:
+        # An existing CA is never rotated; a changed env setting is only a
+        # warning.  Reissue is the explicit, gated path.
+        _warn_requested_constraints(ca_path, requested_constraints)
 
     if need_server:
         if server_files and server_missing:
@@ -448,23 +698,32 @@ def _ensure_auto(paths: dict[str, Path]) -> dict:
         _generate_server_cert(cert_path, key_path, ca_path, ca_key_path)
         server_generated = True
 
+    split = client_ca_path.is_file()
+    if not split and ca_path.is_file():
+        _warn_legacy_single_ca(ca_path, client_ca_path)
+
     # Re-apply permissions on every pass, not only after generation.  The
-    # server key must stay readable by OpenWEC (0640 + group).  The CA key is
-    # tightened to owner-only, which also corrects releases that wrote it
+    # server key must stay readable by OpenWEC (0640 + group).  The CA keys are
+    # tightened to owner-only, which also corrects releases that wrote them
     # group-readable for OpenWEC.
     _enforce_key_permissions(key_path)
     _restrict_to_owner(ca_key_path)
+    _restrict_to_owner(client_ca_key_path)
 
     return {
         "enabled": True,
         "mode": "auto",
-        "generated_now": ca_generated or server_generated,
+        "generated_now": ca_generated or client_ca_generated or server_generated,
         "ca_generated": ca_generated,
+        "client_ca_generated": client_ca_generated,
         "server_generated": server_generated,
+        "split": split,
         "cert_path": str(cert_path),
         "key_path": str(key_path),
         "ca_path": str(ca_path),
         "ca_key_path": str(ca_key_path),
+        "client_ca_path": str(client_ca_path),
+        "client_ca_key_path": str(client_ca_key_path),
     }
 
 
@@ -492,11 +751,15 @@ def ensure_certs() -> dict:
             "mode": "provided",
             "generated_now": False,
             "ca_generated": False,
+            "client_ca_generated": False,
             "server_generated": False,
+            "split": paths["client_ca"].is_file(),
             "cert_path": str(paths["cert"]),
             "key_path": str(paths["key"]),
             "ca_path": str(paths["ca"]),
             "ca_key_path": str(paths["ca_key"]),
+            "client_ca_path": str(paths["client_ca"]),
+            "client_ca_key_path": str(paths["client_ca_key"]),
         }
 
     with _GEN_LOCK:
@@ -510,7 +773,7 @@ def ensure_certs() -> dict:
 # key never exists there.  The directory is created once and never replaced: a
 # bind mount pins the directory, so a replacement would hide every later
 # update.  Files are written atomically and only when their bytes change, with
-# `generation` (a digest of the other four) last.  openwecd loads certificates
+# `generation` (a digest of the other published files) last.  openwecd loads certificates
 # only at startup, so the OpenWEC entrypoint restarts it when `generation`
 # changes.  The top-level files and their modes are never touched: a previous
 # build, which mounts the whole directory, keeps working after a rollback.
@@ -520,6 +783,7 @@ GENERATION_FILE = "generation"
 # Published name, source (see _openwec_sources), mode, assign the key group.
 _OPENWEC_FILES = (
     ("ca.pem", "ca", 0o644, False),
+    ("client-ca.pem", "client_ca", 0o644, False),
     ("server-cert.pem", "cert", 0o644, False),
     ("server-key.pem", "key", 0o640, True),
     (WEF_HOSTNAME_FILE, "wef_hostname", 0o644, False),
@@ -532,8 +796,14 @@ def openwec_dir() -> Path:
 
 def _openwec_sources() -> dict[str, Path]:
     paths = cert_paths()
+    # OpenWEC verifies WEF client certificates.  In split mode that is the
+    # separate client CA; in legacy single-CA mode the server CA signs client
+    # certificates too, so publish the same certificate under the name the
+    # OpenWEC configuration expects.
+    client_ca = paths["client_ca"] if paths["client_ca"].is_file() else paths["ca"]
     return {
         "ca": paths["ca"],
+        "client_ca": client_ca,
         "cert": paths["cert"],
         "key": paths["key"],
         "wef_hostname": Path(settings.cert_dir) / WEF_HOSTNAME_FILE,
@@ -789,6 +1059,23 @@ def _fingerprint(cert: x509.Certificate) -> str:
     return ":".join(f"{byte:02X}" for byte in digest)
 
 
+def _fingerprint_sha1(cert: x509.Certificate) -> str:
+    return cert.fingerprint(hashes.SHA1()).hex().upper()
+
+
+def _cert_is_constrained(cert: x509.Certificate) -> bool:
+    """True when the cert itself, or the collector CA that issued it, is constrained."""
+    if cert_name_constraints(cert) is not None:
+        return True
+    try:
+        ca = x509.load_pem_x509_certificate(cert_paths()["ca"].read_bytes())
+    except (OSError, ValueError):
+        return False
+    if cert.issuer != ca.subject:
+        return False
+    return cert_name_constraints(ca) is not None
+
+
 def _iso_utc(value: datetime) -> str:
     if value.tzinfo is None:  # pragma: no cover - old cryptography releases
         value = value.replace(tzinfo=timezone.utc)
@@ -831,6 +1118,7 @@ def cert_info(path) -> dict:
         "not_before": _iso_utc(not_before),
         "not_after": _iso_utc(not_after),
         "sha256": _fingerprint(cert),
+        "constrained": _cert_is_constrained(cert),
     }
 
 
@@ -878,6 +1166,7 @@ def tls_status() -> dict:
         mode,
         _stat_signature(paths["cert"]),
         _stat_signature(paths["ca"]),
+        _stat_signature(paths["client_ca"]),
     )
     cached = _STATUS_CACHE.get("value")
     if cached is not None and _STATUS_CACHE.get("key") == cache_key:
@@ -886,9 +1175,24 @@ def tls_status() -> dict:
     try:
         server = cert_info(paths["cert"])
         ca = cert_info(paths["ca"])
+        ca_cert = x509.load_pem_x509_certificate(paths["ca"].read_bytes())
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not parse TLS certificates: %s", exc)
         return {"enabled": False, "mode": mode, "error": str(exc)}
+
+    split = paths["client_ca"].is_file()
+    client_sha1 = _fingerprint_sha1(ca_cert)
+    client_sha256 = ca["sha256"]
+    if split:
+        try:
+            client_cert = x509.load_pem_x509_certificate(paths["client_ca"].read_bytes())
+        except Exception as exc:  # noqa: BLE001 - the readout must not break
+            logger.warning("Could not parse the client CA certificate: %s", exc)
+            client_sha1 = None
+            client_sha256 = None
+        else:
+            client_sha1 = _fingerprint_sha1(client_cert)
+            client_sha256 = _fingerprint(client_cert)
 
     value = {
         "enabled": True,
@@ -899,9 +1203,63 @@ def tls_status() -> dict:
             "sha256": ca["sha256"],
             "not_after": ca["not_after"],
             "pem_url": "/api/v1/config/ca-cert",
+            "constraints": cert_name_constraints(ca_cert),
+            "split": split,
+            "client_sha1": client_sha1,
+            "client_sha256": client_sha256,
         },
         "fingerprint_format": "sha256-colon-hex",
     }
     _STATUS_CACHE["key"] = cache_key
     _STATUS_CACHE["value"] = value
     return _live_fields(value)
+
+
+def reissue_ca_scope(domains) -> dict:
+    """Replace the server CA, client CA and server leaf with a new DNS scope.
+
+    Only meaningful in auto mode while nothing has trusted the old CA (the
+    API gates that).  All new material is built and validated before any file
+    is replaced.  Returns the new CA readout and whether a listener restart is
+    needed.
+    """
+    parsed = validate_ca_scope(domains)
+    paths = cert_paths()
+    with _GEN_LOCK:
+        server_key, server_ca = _build_ca(CA_COMMON_NAME, parsed)
+        client_key, client_ca = _build_ca(CA_CLIENT_COMMON_NAME, None)
+        leaf_key, leaf_cert = _build_server_cert(server_ca, server_key)
+        _write(paths["ca_key"], _pem_key(server_key), 0o600)
+        _write(paths["ca"], _pem_cert(server_ca), 0o644)
+        _write(paths["client_ca_key"], _pem_key(client_key), 0o600)
+        _write(paths["client_ca"], _pem_cert(client_ca), 0o644)
+        _write(paths["key"], _pem_key(leaf_key), 0o640, gid=True)
+        _write(paths["cert"], _pem_cert(leaf_cert), 0o644)
+        _enforce_key_permissions(paths["key"])
+        _restrict_to_owner(paths["ca_key"])
+        _restrict_to_owner(paths["client_ca_key"])
+        _LEGACY_WARNED.discard(str(paths["ca"]))
+        _STATUS_CACHE.update(key=None, value=None)
+
+    openwec_result = publish_openwec_files()
+    bridge_result = publish_bridge_ca()
+    try:
+        listener_reloaded = reload_listener()
+    except Exception as exc:  # noqa: BLE001 - reported as restart_required
+        logger.error("TLS: could not reload the HTTPS listener after reissuing the CA: %s", exc)
+        listener_reloaded = False
+    restart_required = bool(settings.web_tls and not listener_reloaded)
+    logger.info(
+        "TLS: reissued the collector CA with DNS constraints: %s (client CA split, listener_reloaded=%s)",
+        ", ".join(parsed),
+        listener_reloaded,
+    )
+    status = tls_status()
+    return {
+        "restart_required": restart_required,
+        "listener_reloaded": listener_reloaded,
+        "ca": status.get("ca"),
+        "server": status.get("server"),
+        "openwec": openwec_result,
+        "bridge": bridge_result,
+    }

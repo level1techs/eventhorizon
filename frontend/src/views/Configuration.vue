@@ -5,7 +5,9 @@ import {
   getCaCertUrl,
   getConfig,
   getHealth,
+  getStats,
   getTlsInfo,
+  setTlsCaScope,
   testLlm,
   updateConfig,
 } from '@/api'
@@ -108,6 +110,14 @@ const tlsLoading = ref(true)
 const tlsError = ref('')
 const copiedKey = ref('')
 
+// CA scope (name constraints) panel
+const enrolledCount = ref<number | null>(null)
+const caScopeInput = ref('')
+const caScopeSaving = ref(false)
+const caScopeError = ref('')
+const caScopeNotice = ref('')
+const caScopeRestart = ref(false)
+
 const healthOk = computed(() => health.value?.status === 'ok')
 
 // The published heads of the triage history (health, read on every poll).
@@ -164,6 +174,27 @@ const defaultModelText = computed(() => {
 const serverFingerprint = computed(() => tls.value?.server?.fingerprint ?? '')
 const caFingerprint = computed(() => tls.value?.ca?.fingerprint ?? '')
 const caCertUrl = computed(() => getCaCertUrl())
+const caConstraints = computed(() => tls.value?.ca?.constraints ?? null)
+const caScopeConstrained = computed(
+  () => Array.isArray(caConstraints.value) && caConstraints.value.length > 0,
+)
+const dnsServerNames = computed(() =>
+  (tls.value?.server?.sans ?? [])
+    .filter((name) => name.startsWith('DNS:'))
+    .map((name) => name.slice(4))
+    .filter((name) => name.length > 0),
+)
+const canSetCaScope = computed(
+  () =>
+    tls.value?.enabled === true &&
+    tls.value?.mode === 'auto' &&
+    enrolledCount.value === 0 &&
+    tls.value?.ca != null &&
+    !caScopeConstrained.value,
+)
+const caScopeBlockedByEnrollment = computed(
+  () => enrolledCount.value !== null && enrolledCount.value > 0,
+)
 const tlsExpiryWarn = computed(() => {
   const days = tls.value?.server?.days_remaining
   return typeof days === 'number' && days < 30
@@ -220,6 +251,9 @@ async function loadTls() {
   tlsError.value = ''
   try {
     tls.value = await getTlsInfo()
+    if (!caScopeInput.value && dnsServerNames.value.length) {
+      caScopeInput.value = dnsServerNames.value.join(', ')
+    }
   } catch (e) {
     if (e instanceof ApiClientError && e.status === 404) {
       tlsError.value =
@@ -229,6 +263,50 @@ async function loadTls() {
     }
   } finally {
     tlsLoading.value = false
+  }
+}
+
+async function loadEnrollment() {
+  try {
+    const stats = await getStats()
+    const count =
+      typeof stats.total_computers === 'number' ? stats.total_computers : stats.computers
+    enrolledCount.value = typeof count === 'number' ? count : null
+  } catch {
+    enrolledCount.value = null
+  }
+}
+
+async function setCaScope() {
+  if (!canSetCaScope.value || caScopeSaving.value) return
+  const domains = caScopeInput.value
+    .split(',')
+    .map((name) => name.trim())
+    .filter((name) => name.length > 0)
+  if (!domains.length) {
+    caScopeError.value = 'Enter at least one DNS name for the CA scope.'
+    return
+  }
+  const confirmed = window.confirm(
+    `Replace the collector CA and server certificate so the server CA permits only: ${domains.join(', ')}? ` +
+      'Every Windows machine must be re-trusted with the new CA, and this cannot be undone.',
+  )
+  if (!confirmed) return
+  caScopeSaving.value = true
+  caScopeError.value = ''
+  caScopeNotice.value = ''
+  caScopeRestart.value = false
+  try {
+    const result = await setTlsCaScope(domains)
+    await loadTls()
+    caScopeRestart.value = result.restart_required === true
+    caScopeNotice.value = caScopeRestart.value
+      ? 'CA scope updated. Restart the collector to load the new certificate on the HTTPS listener.'
+      : 'CA scope updated.'
+  } catch (e) {
+    caScopeError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    caScopeSaving.value = false
   }
 }
 
@@ -477,6 +555,7 @@ usePollWhileVisible(() => void refreshHealth(), 30000)
 onMounted(() => {
   load()
   loadTls()
+  loadEnrollment()
   loadTimezone()
 })
 </script>
@@ -789,6 +868,93 @@ onMounted(() => {
               </dl>
               <div class="row" style="margin-top: 10px">
                 <a class="btn" :href="caCertUrl" download>Download CA certificate</a>
+              </div>
+            </div>
+
+            <div v-if="tls.ca" style="margin-top: 18px">
+              <span class="eyebrow-label">CA scope (name constraints)</span>
+              <dl class="kv" style="margin-top: 6px">
+                <dt>CA scope</dt>
+                <dd class="mono">
+                  {{
+                    caScopeConstrained
+                      ? `Constrained to: ${(caConstraints || []).join(', ')}`
+                      : 'Unconstrained'
+                  }}
+                </dd>
+                <dt>Client CA</dt>
+                <dd class="mono">
+                  {{ tls.ca.split ? 'separate (client-ca.pem)' : 'legacy single CA' }}
+                </dd>
+              </dl>
+
+              <p
+                v-if="caScopeBlockedByEnrollment"
+                class="muted"
+                style="margin: 10px 0 0; font-size: 0.78rem"
+              >
+                CA scope is read-only: reissue is only possible with no devices enrolled
+                ({{ enrolledCount }} enrolled).
+              </p>
+              <template v-else-if="tls.mode === 'auto'">
+                <div v-if="canSetCaScope" class="stack" style="gap: 8px; margin-top: 10px">
+                  <div class="field">
+                    <label for="ca-scope-domains">DNS names for the constrained server CA</label>
+                    <input
+                      id="ca-scope-domains"
+                      v-model="caScopeInput"
+                      type="text"
+                      placeholder="collector.example.com, eventhorizon, localhost"
+                    />
+                    <p class="muted" style="margin: 4px 0 0; font-size: 0.74rem">
+                      Comma-separated permitted DNS names (no IPs). They must cover every DNS name
+                      on the server certificate. This replaces the collector CA, client CA and
+                      server certificate.
+                    </p>
+                  </div>
+                  <div class="row">
+                    <button class="btn" :disabled="caScopeSaving" @click="setCaScope">
+                      <span v-if="caScopeSaving" class="spinner sm"></span>
+                      {{ caScopeSaving ? 'Setting CA scope…' : 'Set CA scope' }}
+                    </button>
+                  </div>
+                </div>
+                <p
+                  v-else-if="caScopeConstrained"
+                  class="muted"
+                  style="margin: 10px 0 0; font-size: 0.78rem"
+                >
+                  This CA already carries name constraints. Changing the scope needs a reissue,
+                  which is only possible with no devices enrolled.
+                </p>
+                <p
+                  v-else-if="enrolledCount === null"
+                  class="muted"
+                  style="margin: 10px 0 0; font-size: 0.78rem"
+                >
+                  Enrolled device count is unavailable; the CA scope cannot be changed from this
+                  page.
+                </p>
+              </template>
+              <p v-else class="muted" style="margin: 10px 0 0; font-size: 0.78rem">
+                CA scope is read-only unless <code class="mono">WELC_TLS_MODE=auto</code>.
+              </p>
+
+              <div
+                v-if="caScopeError"
+                class="alert alert-error"
+                role="alert"
+                style="margin: 10px 0 0"
+              >
+                {{ caScopeError }}
+              </div>
+              <div
+                v-if="caScopeNotice"
+                class="alert"
+                :class="caScopeRestart ? 'alert-warn' : 'alert-success'"
+                style="margin: 10px 0 0"
+              >
+                {{ caScopeNotice }}
               </div>
             </div>
 

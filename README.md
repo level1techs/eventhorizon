@@ -96,7 +96,7 @@ needs neither a checkout nor a build. Download the release compose file, point
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/level1techs/eventhorizon/main/docker-compose.release.yml
-printf 'WELC_PUBLIC_URL=http://192.0.2.10:8000\nEVENTHORIZON_VERSION=0.1.15\n' > .env
+printf 'WELC_PUBLIC_URL=http://192.0.2.10:8000\nEVENTHORIZON_VERSION=0.1.16\n' > .env
 docker compose -f docker-compose.release.yml up -d
 ```
 
@@ -174,8 +174,10 @@ curl -s http://<host>:8000/api/v1/config/tls | jq
 ### Trust the CA on Windows
 
 The native WEF setup script, and the laptop script over https, add the
-collector CA to the machine's Trusted Root store themselves, after checking
-its fingerprints against the ones the script carries. To trust it by hand,
+collector server CA (`ca.pem`) to the machine's Trusted Root store themselves,
+after checking its fingerprints against the ones the script carries. Auto mode
+also creates a separate client CA (`client-ca.pem`) for WEF client
+certificates; guests do not need to trust it. To trust it by hand,
 for example on an admin machine that opens the web UI when
 `WELC_WEB_TLS=true`, download the CA from `GET /api/v1/config/ca-cert`,
 verify its SHA-256 fingerprint against `/api/v1/config/tls`, then import it
@@ -189,7 +191,8 @@ Import-Certificate -FilePath .\eventhorizon-ca.pem `
 ### WEF client certificates
 
 Native WEF over OpenWEC on port 5986 is mutual TLS: each Windows machine also
-needs its own client certificate, issued by the collector CA. In the web UI's
+needs its own client certificate, issued by the collector client CA (or by the
+single collector CA in a legacy install). In the web UI's
 **Windows Helper → Native WEF**, enter the machine's FQDN, download the
 `.pfx` and its password, and save them next to the setup script as
 `wef-client.pfx` and `wef-client.password`. The script imports them. See
@@ -229,8 +232,6 @@ working name.
 | Document | What it covers |
 | --- | --- |
 | `docs/DISTRIBUTION.md` | Published images, tags and digests, pull-only deployment, upgrades and volume backups |
-| `docs/HOWTO-UBUNTU.md` | Step-by-step Ubuntu 24.04 deployment: host prep, `.env`, verification and Windows onboarding |
-| `docs/HOWTO-LOCAL-MODEL.md` | A local llama.cpp model on one small GPU: Qwen3.5-9B on an Intel Arc Pro B50 |
 | `docs/NEW-HOST.md` | New-host checklist: requirements, first run, certificates, ingest auth, upgrades, backup, troubleshooting |
 | `docs/LOCAL-LLM.md` | Running a small local GPU model: llama.cpp, vLLM, Ollama, networking and prompt caps |
 | `docs/CONFIGURATION.md` | Every setting, auth and TLS modes, the API, upgrades and rollback |

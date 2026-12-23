@@ -1,9 +1,11 @@
 """Issue per-machine client certificates for Windows Event Forwarding.
 
 OpenWEC's TLS collector authenticates clients with mutual TLS: a Windows
-machine must present a certificate signed by the collector CA.  This module
-issues one leaf certificate per machine and packages it as a password-protected
-PFX for the Windows Helper.
+machine must present a certificate signed by the client CA.  Auto mode uses a
+separate, unconstrained client CA (``client-ca.pem``) that only OpenWEC trusts;
+the server CA that guests install as a root is a different certificate.  A
+legacy single-CA directory (``client-ca.pem`` absent) signs client certificates
+with the server CA, exactly as earlier releases did.
 
 Design notes:
 
@@ -40,18 +42,18 @@ PASSWORD_LENGTH = 24
 _PASSWORD_ALPHABET = string.ascii_letters + string.digits
 
 
-def _load_ca_cert() -> x509.Certificate:
-    ca_path = tlsutil.cert_paths()["ca"]
+def _load_client_ca_cert() -> x509.Certificate:
+    ca_path = tlsutil.client_ca_paths()["cert"]
     if not ca_path.is_file():
         raise FileNotFoundError(f"CA certificate not found: {ca_path}")
     return x509.load_pem_x509_certificate(ca_path.read_bytes())
 
 
 def _load_ca() -> tuple[x509.Certificate, object]:
-    """Return (CA certificate, CA private key)."""
-    paths = tlsutil.cert_paths()
-    ca_path = paths["ca"]
-    key_path = paths["ca_key"]
+    """Return (client CA certificate, client CA private key) for signing."""
+    paths = tlsutil.client_ca_paths()
+    ca_path = paths["cert"]
+    key_path = paths["key"]
     if not ca_path.is_file():
         raise FileNotFoundError(f"CA certificate not found: {ca_path}")
     if not key_path.is_file():
@@ -78,11 +80,24 @@ def _colon_hex(digest: bytes) -> str:
 
 
 def ca_fingerprints() -> dict:
-    """Fingerprints of the collector CA, in the forms the WEF client needs."""
-    ca_cert = _load_ca_cert()
+    """Fingerprints of the server trust CA and the client (issuer) CA.
+
+    ``sha1``/``sha256`` identify the server CA served by ``/config/ca-cert``
+    and trusted in the Windows Root store.  ``client_sha1``/``client_sha256``
+    identify the CA that signs WEF client certificates and whose SHA-1 is the
+    SubscriptionManager ``IssuerCA``.  In legacy single-CA mode both pairs are
+    the same certificate.
+    """
+    server_path = tlsutil.cert_paths()["ca"]
+    if not server_path.is_file():
+        raise FileNotFoundError(f"CA certificate not found: {server_path}")
+    server_cert = x509.load_pem_x509_certificate(server_path.read_bytes())
+    client_cert = _load_client_ca_cert()
     return {
-        "sha1": _hex_upper(ca_cert.fingerprint(hashes.SHA1())),
-        "sha256": _colon_hex(ca_cert.fingerprint(hashes.SHA256())),
+        "sha1": _hex_upper(server_cert.fingerprint(hashes.SHA1())),
+        "sha256": _colon_hex(server_cert.fingerprint(hashes.SHA256())),
+        "client_sha1": _hex_upper(client_cert.fingerprint(hashes.SHA1())),
+        "client_sha256": _colon_hex(client_cert.fingerprint(hashes.SHA256())),
     }
 
 

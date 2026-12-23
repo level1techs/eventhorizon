@@ -1,6 +1,6 @@
 FROM python:3.13-slim
 
-ARG VERSION=0.1.15
+ARG VERSION=0.1.16
 LABEL org.opencontainers.image.title="Event Horizon collector" \
       org.opencontainers.image.version="${VERSION}"
 

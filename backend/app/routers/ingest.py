@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Request, HTTPException
+from app import ingest_keys
 from app.bodylimit import BodyTooLarge, read_body
 from app.config import settings
 from app.database import get_db
@@ -25,7 +26,7 @@ from app.ingest_common import (
 from app.ioc import load_active_iocs, match_event as match_iocs, record_hits
 from app.levels import severity_from_level
 from app.sse_manager import sse_manager
-from app.noise_filter import evidence_class, should_store
+from app.noise_filter import WINDOWS_SOURCE_TYPES, evidence_class, should_store
 from app.benign import evaluate_event, load_rules, record_rule_matches, tag_stamp
 from app.grouping import group_key as compute_group_key
 
@@ -67,6 +68,43 @@ async def _touch_last_seen(db, source, source_type):
         (source, method, "linux" if method == "journald" else None)
     )
 
+
+def _machine_text(value) -> str:
+    """A payload field as a machine name, or '' for non-scalar values."""
+    if value is None or isinstance(value, (dict, list)):
+        return ""
+    return str(value).strip()
+
+
+def _first_machine(body) -> str:
+    """First machine name in an ingest body, for per-key use tracking.
+
+    Mirrors how the handler reads the sender: heartbeat uses
+    ``source_computer`` or ``computer``; probe lookup uses
+    ``source_computer``; event shapes use ``source_computer`` (falling back to
+    ``computer``) on the first event that names one.
+    """
+    if isinstance(body, dict):
+        if body.get("heartbeat") or body.get("type") == "heartbeat":
+            return _machine_text(body.get("source_computer") or body.get("computer"))
+        if body.get("probe_lookup"):
+            return _machine_text(body.get("source_computer"))
+        events = body.get("events") if isinstance(body.get("events"), list) else [body]
+    elif isinstance(body, list):
+        events = body
+    else:
+        return ""
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        name = event.get("source_computer")
+        if name is None and "source_computer" not in event:
+            name = event.get("computer")
+        text = _machine_text(name)
+        if text:
+            return text
+    return ""
+
 @router.post(
     "/events/ingest",
     summary="Ingest Events",
@@ -106,6 +144,12 @@ async def ingest_events(request: Request):
         # A JSON-escaped lone surrogate cannot be stored by SQLite.
         body, scrubbed = scrub_surrogates(body)
         text_replaced = text_replaced or scrubbed
+
+    # Record which machine used a per-machine key.  One call after parsing
+    # covers every shape below; the shared env token has no key id.
+    await ingest_keys.record_use(
+        getattr(request.state, "ingest_key_id", None), _first_machine(body)
+    )
 
     # --- Heartbeat support --------------------------------------------------
     # A shipper that is alive but has no new events to send (quiet journal)
@@ -266,6 +310,70 @@ def _safe_str(val, default=""):
     return str(val)
 
 
+# Sysmon's Event ID 4 ("Sysmon service state changed") carries the service's
+# own version as EventData.Version (for example 15.30.0.0), next to
+# SchemaVersion (the configuration schema, for example 4.91).  Event ID 16
+# (config state changed) carries only Configuration / ConfigurationFileHash,
+# and System.Version is the event format version, never the Sysmon version.
+_SYSMON_CHANNEL = "microsoft-windows-sysmon/operational"
+_SYSMON_PROVIDER = "microsoft-windows-sysmon"
+_SYSMON_VERSION_RE = re.compile(r"^\d+(?:\.\d+){1,3}$")
+
+
+def _sysmon_version_value(value) -> str:
+    """One EventData Version value as a Sysmon version, or ''."""
+    if value is None or isinstance(value, (dict, list, bool)):
+        return ""
+    text = str(value).strip()
+    if len(text) > 32 or not _SYSMON_VERSION_RE.match(text):
+        return ""
+    return text
+
+
+def _sysmon_version_from_event(event, channel, provider, event_id, message) -> str:
+    """The Sysmon service version a WEF/bridge Sysmon Event ID 4 reports.
+
+    The bridge flattens OpenWEC events without EventData: the original event
+    (with EventData) is the raw_json string and the rendered message carries
+    "Version: x" on its own line.  The on-demand Windows helper sends
+    event_data directly.  Only Event ID 4 is examined: it is the only Sysmon
+    event that reports the service version, and it is rare (service start or
+    stop), so this stays cheap on the per-event ingest path.
+    """
+    if event_id != 4:
+        return ""
+    if (str(channel or "").strip().lower() != _SYSMON_CHANNEL
+            and str(provider or "").strip().lower() != _SYSMON_PROVIDER):
+        return ""
+    for key in ("event_data", "EventData", "fields"):
+        data = event.get(key)
+        if isinstance(data, dict):
+            version = _sysmon_version_value(data.get("Version"))
+            if version:
+                return version
+    inner = event.get("raw_json")
+    if isinstance(inner, str):
+        try:
+            inner = json.loads(inner)
+        except (TypeError, ValueError):
+            inner = None
+    if isinstance(inner, dict):
+        data = inner.get("EventData")
+        if isinstance(data, dict):
+            version = _sysmon_version_value(data.get("Version"))
+            if version:
+                return version
+    # Rendered-message fallback for events that carry no structured payload.
+    if isinstance(message, str):
+        for line in message.splitlines():
+            label, sep, value = line.partition(":")
+            if sep and label.strip() == "Version":
+                version = _sysmon_version_value(value)
+                if version:
+                    return version
+    return ""
+
+
 @dataclass
 class _Batch:
     """Counters and results of one ingest request."""
@@ -339,6 +447,15 @@ async def _ingest_one(db, index: int, event, batch: _Batch, benign_rules) -> Non
         event.get("source_type", event.get("SourceType", "windows"))
     ).lower()
     os_name = safe_str(event.get("os", event.get("OS", ""))).lower()
+    if not os_name and source_type in WINDOWS_SOURCE_TYPES:
+        # The WEF/bridge path sends flat Windows events with no os field.
+        # Label them the way the Winlogbeat route labels its hosts.
+        os_name = "windows"
+    sysmon_version = ""
+    if source_type in WINDOWS_SOURCE_TYPES:
+        sysmon_version = _sysmon_version_from_event(
+            event, channel, provider, event_id, message
+        )
     # Linux senders do not always carry a timestamp.  Store the ingest
     # time rather than an empty string so the event is still sortable
     # and the UI has something to render.  Windows behaviour (empty
@@ -555,7 +672,8 @@ async def _ingest_one(db, index: int, event, batch: _Batch, benign_rules) -> Non
     # Linux shippers report identity metadata on each event envelope:
     # primary IP, OS version string, and the endpoint stack version
     # (shipper + snoopy) — the Linux equivalent of Windows' Sysmon
-    # version. Read them from fields (or top-level aliases).
+    # version. Read them from fields (or top-level aliases).  A WEF/bridge
+    # Sysmon Event ID 4 reports the Windows Sysmon version instead.
     if isinstance(fields, dict):
         ip_meta = safe_str(fields.get("ip_address", event.get("ip_address", ip)))
         osv_meta = safe_str(fields.get("os_version", ""))
@@ -564,6 +682,7 @@ async def _ingest_one(db, index: int, event, batch: _Batch, benign_rules) -> Non
         ip_meta = safe_str(event.get("ip_address", ip))
         osv_meta = safe_str(event.get("os_version", ""))
         agent_ver = safe_str(event.get("agent_version", ""))
+    sysmon_meta = agent_ver or sysmon_version
     await db.execute(
         """INSERT INTO computers (hostname, ip_address, last_seen, forwarding_method, os,
                                  os_version, sysmon_version)
@@ -578,8 +697,8 @@ async def _ingest_one(db, index: int, event, batch: _Batch, benign_rules) -> Non
         (source, ip_meta,
          "journald" if source_type in ("linux_journald", "journald") else "http",
          os_name or None,
-         osv_meta or None, agent_ver or None,
-         ip_meta, os_name or None, osv_meta or None, agent_ver or None)
+         osv_meta or None, sysmon_meta or None,
+         ip_meta, os_name or None, osv_meta or None, sysmon_meta or None)
     )
 
     # IOC findings in the same transaction (and savepoint) as the event, so

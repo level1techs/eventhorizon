@@ -2444,7 +2444,7 @@ __HELPER_SHIMS__
 # relays events to the collector's normal ingest endpoint.
 #
 # OpenWEC authenticates clients with mutual TLS, so this machine needs its own
-# client certificate signed by the collector CA. Issue it in the collector UI:
+# client certificate signed by the collector client CA. Issue it in the collector UI:
 # Windows Helper -> Windows agentless (native WEF) -> Download client certificate (.pfx), then save the
 # PFX and its one-time password next to this script:
 #   wef-client.pfx
@@ -2456,17 +2456,23 @@ __HELPER_SHIMS__
 #
 # On a later run the .pfx is gone (it is deleted once imported): a
 # certificate already installed for this machine that chains to the pinned
-# collector CA is used instead. That needs the CA trusted first.
-# The collector CA lets Windows trust the collector's certificate on port
-# 5986, and its SHA-1 is the IssuerCA that selects the client certificate.
-# Both fingerprints were embedded when this script was generated, so a CA
-# served by anyone else on the way is refused (a CA rotation needs a new
+# client CA is used instead. Newer collectors use two CAs: the server CA
+# (WefCaSha1/WefCaSha256) is trusted in LocalMachine\Root and serves
+# /api/v1/config/ca-cert; a separate client CA (WefClientCaSha1) signs client
+# certificates and is the IssuerCA that selects them. Legacy single-CA
+# collectors have the same fingerprint for both.
+# The server CA lets Windows trust the collector's certificate on port 5986.
+# Both server fingerprints were embedded when this script was generated, so a
+# CA served by anyone else on the way is refused (a CA rotation needs a new
 # script). The PEM is staged inside the protected folder.
 $WefCaSha1 = '__CA_SHA1__'
 $WefCaSha256 = '__CA_SHA256__'
+$WefClientCaSha1 = '__CLIENT_CA_SHA1__'
 $WefCaOk = $false
 if ($WefCaSha1 -notmatch '^[0-9A-F]{40}$' -or $WefCaSha256 -notmatch '^[0-9A-F]{64}$') {
     Add-Failure 'forwarder-wef' 'this script carries no collector CA fingerprint (the collector had no CA when it was generated); enable TLS on the collector and generate a new script'
+} elseif ($WefClientCaSha1 -notmatch '^[0-9A-F]{40}$') {
+    Add-Failure 'forwarder-wef' 'this script carries no client CA SHA-1, so the client certificate cannot be selected; enable TLS on the collector and generate a new script'
 } elseif (Test-Path -LiteralPath ('Cert:\LocalMachine\Root\' + $WefCaSha1)) {
     Write-Host ('  OK: collector CA ' + $WefCaSha1 + ' is already trusted in LocalMachine\Root') -ForegroundColor DarkGray
     $WefCaOk = $true
@@ -2542,7 +2548,7 @@ if (Test-Path -Path $PfxPath) {
         $c = New-Object System.Security.Cryptography.X509Certificates.X509Chain
         $c.ChainPolicy.RevocationMode = 'NoCheck'
         [void]$c.Build($_)
-        $c.ChainElements[$c.ChainElements.Count - 1].Certificate.Thumbprint -eq $WefCaSha1
+        $c.ChainElements[$c.ChainElements.Count - 1].Certificate.Thumbprint -eq $WefClientCaSha1
     } | Sort-Object NotAfter -Descending | Select-Object -First 1
     if ($null -ne $WefExisting) {
         $WefClientCert = $WefExisting
@@ -2716,10 +2722,10 @@ if ($members -notmatch [regex]::Escape($networkService)) {
 Test-NativeResult 'forwarder-wef' 'wecutil qc /q' $LASTEXITCODE | Out-Null
 
 # Microsoft requires IssuerCA=<CA SHA-1> so the WEF client selects the
-# certificate issued by this collector: the pinned CA SHA-1 above, uppercase
-# hex without colons, as Windows compares it.
+# certificate issued by this collector: the pinned client CA SHA-1,
+# uppercase hex without colons, as Windows compares it.
 $WefHost = '__WEF_HOST__'
-$WefIssuerCa = $WefCaSha1
+$WefIssuerCa = $WefClientCaSha1
 
 # Build the one canonical policy value. The "Server=" prefix is mandatory:
 # without it Windows logs Event 107 and never registers a subscription. There
@@ -2940,6 +2946,7 @@ def build_forwarding_section(
     ca_sha1: str = "",
     wef_host: str = "",
     ca_sha256: str = "",
+    client_ca_sha1: str = "",
 ) -> str:
     """Render the forwarding block for one forwarder.
 
@@ -2947,8 +2954,11 @@ def build_forwarding_section(
     collector requires one: the agent configs then carry an Authorization
     header built at run time from the token installed in the protected
     folder, and the PowerShell forwarder refuses to run without one.
-    ``ca_sha1`` and ``ca_sha256`` pin the collector CA in the WEF block: it
-    trusts only that CA and uses its SHA-1 as ``IssuerCA``.
+    ``ca_sha1`` and ``ca_sha256`` pin the server CA the WEF block downloads
+    and trusts in LocalMachine\\Root. ``client_ca_sha1`` pins the client CA
+    whose SHA-1 selects the client certificate as ``IssuerCA`` and is the
+    chain root of an installed client certificate; when empty it falls back
+    to ``ca_sha1`` (legacy single-CA mode).
 
     ``wef_host`` is the host forwarders use for native WEF on port 5986; empty
     means ``host``.
@@ -2992,6 +3002,7 @@ def build_forwarding_section(
         "__NAME__": FORWARDER_NAMES[forwarder],
         "__CA_SHA1__": _normalize_ca_sha1(ca_sha1),
         "__CA_SHA256__": _normalize_ca_sha256(ca_sha256),
+        "__CLIENT_CA_SHA1__": _normalize_ca_sha1(client_ca_sha1 or ca_sha1),
     }
     return substitute_once(block, replacements).strip() + "\n"
 
@@ -3023,13 +3034,14 @@ def get_forwarder_step(
     ca_sha1: str = "",
     wef_host: str = "",
     ca_sha256: str = "",
+    client_ca_sha1: str = "",
 ) -> dict:
     """Return the UI step (title/explanation/command/verify/note) for a forwarder."""
     forwarder = _require_forwarder(forwarder)
     name = FORWARDER_NAMES[forwarder]
     block = build_forwarding_section(
         forwarder, collector_base, host, port, token_required, ca_sha1=ca_sha1,
-        wef_host=wef_host, ca_sha256=ca_sha256,
+        wef_host=wef_host, ca_sha256=ca_sha256, client_ca_sha1=client_ca_sha1,
     )
 
     explanation = {
@@ -3327,6 +3339,7 @@ def generate_windows_script(
     token_required: bool = False,
     sysmon_sha256: str = "",
     ca_sha256: str = "",
+    client_ca_sha1: str = "",
 ) -> str:
     """Render the Windows onboarding script.
 
@@ -3337,7 +3350,9 @@ def generate_windows_script(
     ``forwarder`` selects the step-8 forwarding section.  It is required to be
     one of :data:`FORWARDERS`; the API normalizes unknown values first so the
     response always echoes the effective choice.  ``ca_sha1`` and
-    ``ca_sha256`` pin the collector CA for the WEF block.
+    ``ca_sha256`` pin the server CA the WEF block trusts; ``client_ca_sha1``
+    pins the client CA SHA-1 used as ``IssuerCA`` and for the
+    installed-certificate chain check (empty falls back to ``ca_sha1``).
 
     ``scheme`` and the address come from the collector's public URL;
     ``wef_host`` is the native WEF host (empty means the same host).
@@ -3402,6 +3417,7 @@ def generate_windows_script(
     forwarding_block = build_forwarding_section(
         forwarder, collector_base, endpoint.host, endpoint.port, token_required,
         ca_sha1=ca_sha1, wef_host=wef_host, ca_sha256=ca_sha256,
+        client_ca_sha1=client_ca_sha1,
     )
 
     return _SCRIPT_TEMPLATE % {
@@ -3475,7 +3491,7 @@ def get_instructions(forwarder: str = DEFAULT_FORWARDER, token_required: bool = 
             "Forwarding prerequisite (before you run the script): the OpenWEC sidecar container must be running on the collector and publishing port 5986 (docker compose service 'openwec'). Windows agentless (native WEF) does not work without it.",
             "Also before you run the script: OpenWEC authenticates WEF clients with mutual TLS. In Windows Helper -> Windows agentless (native WEF), enter this machine's FQDN, download the .pfx and its one-time password, and save them next to the setup script as wef-client.pfx and wef-client.password. The script fails cleanly if the certificate is missing.",
             "The script imports the PFX into LocalMachine\\My, asserts the certificate has a private key, then deletes the .pfx and password files. It grants NETWORK SERVICE read access to the private key. Nothing selects the certificate explicitly: Windows uses the machine certificate issued by the CA that the SubscriptionManager value names in IssuerCA. A later run without the files uses the installed certificate if it chains to this collector's CA, and warns when it expires within 30 days.",
-            "The script carries the collector CA's SHA-1 and SHA-256 from the moment it is generated. It trusts that CA in LocalMachine\\Root (refusing a downloaded CA whose fingerprints differ), enables WinRM, runs wecutil qc, and sets the SubscriptionManager policy to Server=https://<collector>:5986/wsman/SubscriptionManager/WEC,Refresh=60,IssuerCA=<CA SHA-1>. After a CA rotation, generate a new script.",
+            "The script carries the server CA's SHA-1 and SHA-256 from the moment it is generated. It trusts that CA in LocalMachine\\Root (refusing a downloaded CA whose fingerprints differ), enables WinRM, runs wecutil qc, and sets the SubscriptionManager policy to Server=https://<collector>:5986/wsman/SubscriptionManager/WEC,Refresh=60,IssuerCA=<client CA SHA-1>. The client CA SHA-1 is pinned separately; newer collectors use a separate client CA, while legacy single-CA installs use the same fingerprint for both. After a CA rotation, generate a new script.",
             "The script restarts WinRM and Wecsvc and asserts Wecsvc is running, since both processes cache client and policy state.",
             "Windows agentless (native WEF) cannot work when the collector runs with WELC_TLS_MODE=off: there is no CA/server certificate for the sidecar to present. Enable TLS or choose another forwarder.",
         ],

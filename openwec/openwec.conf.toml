@@ -28,7 +28,9 @@ type = "Tls"
 # Rendered at container start as well: __CERT_DIR__ is $OPENWEC_CERT_DIR, /certs
 # when OpenWEC mounts the published subdirectory, or /certs/openwec when a host
 # without Compose subpath support mounts the whole certificate volume.
-ca_certificate = "__CERT_DIR__/ca.pem"
+# This is the client CA that verifies WEF client certificates (client-ca.pem;
+# in legacy single-CA mode the collector publishes its one CA under that name).
+ca_certificate = "__CERT_DIR__/client-ca.pem"
 server_private_key = "__CERT_DIR__/server-key.pem"
 server_certificate = "__CERT_DIR__/server-cert.pem"
 

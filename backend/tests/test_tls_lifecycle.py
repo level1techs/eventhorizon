@@ -13,7 +13,10 @@ from cryptography.x509.oid import NameOID
 from app import launch, tlsutil
 from app.config import settings
 
-FIELDS = ("cert_dir", "tls_mode", "public_url", "wef_hostname", "hostname", "tls_extra_sans", "web_tls")
+FIELDS = (
+    "cert_dir", "tls_mode", "public_url", "wef_hostname", "hostname",
+    "tls_extra_sans", "tls_ca_name_constraints", "web_tls",
+)
 
 
 class _TempCertDir(unittest.TestCase):
@@ -29,8 +32,10 @@ class _TempCertDir(unittest.TestCase):
         settings.wef_hostname = ""
         settings.hostname = "eventhorizon"
         settings.tls_extra_sans = ""
+        settings.tls_ca_name_constraints = ""
         settings.web_tls = False
         tlsutil._STATUS_CACHE.update(key=None, value=None)
+        tlsutil._LEGACY_WARNED.clear()
 
     def tearDown(self):
         for name, value in self._saved.items():
@@ -43,6 +48,12 @@ class _TempCertDir(unittest.TestCase):
 
     def server_cert(self):
         return x509.load_pem_x509_certificate(tlsutil.cert_paths()["cert"].read_bytes())
+
+    def ca_cert(self):
+        return x509.load_pem_x509_certificate(tlsutil.cert_paths()["ca"].read_bytes())
+
+    def client_ca_cert(self):
+        return x509.load_pem_x509_certificate(tlsutil.cert_paths()["client_ca"].read_bytes())
 
 
 class CertificateNamesTest(_TempCertDir):
@@ -152,6 +163,128 @@ class LauncherTest(_TempCertDir):
         ctx.set_ciphers("TLSv1")
         with self.assertRaises(launch.LaunchError):
             launch.harden(ctx)
+
+
+class CaScopeTest(_TempCertDir):
+    def test_fresh_auto_install_creates_two_cas_and_is_unconstrained_by_default(self):
+        settings.public_url = "https://collector.example.lan"
+        info = tlsutil.ensure_certs()
+        self.assertTrue(info["split"])
+        self.assertEqual(tlsutil.cert_name_constraints(self.ca_cert()), None)
+        self.assertIsNone(tlsutil.cert_name_constraints(self.client_ca_cert()))
+        self.assertNotEqual(self.ca_cert().subject, self.client_ca_cert().subject)
+        self.assertNotEqual(
+            tlsutil._fingerprint_sha1(self.ca_cert()),
+            tlsutil._fingerprint_sha1(self.client_ca_cert()),
+        )
+        status = tlsutil.tls_status()
+        self.assertIsNone(status["ca"]["constraints"])
+        self.assertTrue(status["ca"]["split"])
+        self.assertFalse(status["server"]["constrained"])
+        self.assertNotEqual(status["ca"]["client_sha1"], tlsutil._fingerprint_sha1(self.ca_cert()))
+        self.assertTrue(status["ca"]["client_sha256"])
+
+    def test_constraints_are_added_to_the_server_ca_when_set(self):
+        settings.public_url = "https://collector.example.lan"
+        settings.wef_hostname = "wef.example.lan"
+        settings.tls_ca_name_constraints = "collector.example.lan,wef.example.lan,eventhorizon,localhost"
+        tlsutil.ensure_certs()
+        constraints = tlsutil.cert_name_constraints(self.ca_cert())
+        self.assertEqual(
+            constraints,
+            ["collector.example.lan", "wef.example.lan", "eventhorizon", "localhost"],
+        )
+        self.assertIsNone(tlsutil.cert_name_constraints(self.client_ca_cert()))
+        status = tlsutil.tls_status()
+        self.assertEqual(status["ca"]["constraints"], constraints)
+        self.assertTrue(status["server"]["constrained"])
+        self.assertTrue(status["ca"]["split"])
+
+    def test_ip_constraints_are_rejected_as_dns_only(self):
+        with self.assertRaises(ValueError) as caught:
+            tlsutil.parse_name_constraints("192.0.2.10,collector.example.lan")
+        self.assertIn("DNS-only", str(caught.exception))
+        with self.assertRaises(ValueError):
+            tlsutil.parse_name_constraints("2001:db8::1")
+        with self.assertRaises(ValueError):
+            tlsutil.parse_name_constraints("bad_name")
+
+    def test_server_sans_must_be_covered_by_the_constraints(self):
+        settings.public_url = "https://collector.example.lan"
+        settings.hostname = "eventhorizon"
+        settings.tls_ca_name_constraints = "collector.example.lan"
+        with self.assertRaises(ValueError) as caught:
+            tlsutil.ensure_certs()
+        self.assertIn("eventhorizon", str(caught.exception))
+        self.assertIn("localhost", str(caught.exception))
+        # Validation happens before any CA file is written.
+        self.assertFalse(tlsutil.cert_paths()["ca"].exists())
+
+    def test_an_existing_ca_is_never_retrofitted_with_constraints(self):
+        settings.public_url = "https://collector.example.lan"
+        tlsutil.ensure_certs()
+        before = self.ca_cert().serial_number
+        settings.tls_ca_name_constraints = "collector.example.lan,eventhorizon,localhost"
+        with self.assertLogs("app.tlsutil", level="WARNING") as logs:
+            tlsutil.ensure_certs()
+        self.assertEqual(self.ca_cert().serial_number, before)
+        self.assertIsNone(tlsutil.cert_name_constraints(self.ca_cert()))
+        self.assertIn("existing CA is never rotated", "\n".join(logs.output))
+        self.assertFalse(tlsutil.tls_status()["server"]["constrained"])
+
+    def test_reissue_scope_replaces_both_cas_and_the_server_leaf(self):
+        settings.public_url = "https://collector.example.lan"
+        tlsutil.ensure_certs()
+        old_ca = self.ca_cert().serial_number
+        old_client = self.client_ca_cert().serial_number
+        old_server = self.server_cert().serial_number
+        result = tlsutil.reissue_ca_scope(
+            ["collector.example.lan", "eventhorizon", "localhost"]
+        )
+        self.assertFalse(result["restart_required"])
+        self.assertEqual(
+            tlsutil.cert_name_constraints(self.ca_cert()),
+            ["collector.example.lan", "eventhorizon", "localhost"],
+        )
+        self.assertNotEqual(self.ca_cert().serial_number, old_ca)
+        self.assertNotEqual(self.client_ca_cert().serial_number, old_client)
+        self.assertNotEqual(self.server_cert().serial_number, old_server)
+        self.assertEqual(self.server_cert().issuer, self.ca_cert().subject)
+        self.assertEqual(result["ca"]["constraints"], ["collector.example.lan", "eventhorizon", "localhost"])
+        self.assertTrue(result["ca"]["split"])
+        self.assertEqual(
+            result["ca"]["client_sha1"],
+            tlsutil._fingerprint_sha1(self.client_ca_cert()),
+        )
+
+    def test_cert_info_exposes_whether_the_server_cert_is_constrained(self):
+        settings.public_url = "https://collector.example.lan"
+        tlsutil.ensure_certs()
+        paths = tlsutil.cert_paths()
+        self.assertFalse(tlsutil.cert_info(paths["cert"])["constrained"])
+        self.assertFalse(tlsutil.cert_info(paths["ca"])["constrained"])
+        tlsutil.reissue_ca_scope(["collector.example.lan", "eventhorizon", "localhost"])
+        self.assertTrue(tlsutil.cert_info(paths["cert"])["constrained"])
+        self.assertTrue(tlsutil.cert_info(paths["ca"])["constrained"])
+
+
+class LegacyCaStatusTest(_TempCertDir):
+    def test_client_free_directory_reports_split_false_and_uses_server_ca(self):
+        settings.public_url = "https://collector.example.lan"
+        tlsutil.ensure_certs()
+        paths = tlsutil.cert_paths()
+        paths["client_ca"].unlink()
+        paths["client_ca_key"].unlink()
+        tlsutil._STATUS_CACHE.update(key=None, value=None)
+        tlsutil._LEGACY_WARNED.clear()
+        with self.assertLogs("app.tlsutil", level="WARNING") as logs:
+            info = tlsutil.ensure_certs()
+        self.assertFalse(info["split"])
+        self.assertIn("legacy single-CA", "\n".join(logs.output))
+        status = tlsutil.tls_status()
+        self.assertFalse(status["ca"]["split"])
+        self.assertEqual(status["ca"]["client_sha1"], tlsutil._fingerprint_sha1(self.ca_cert()))
+        self.assertEqual(status["ca"]["client_sha256"], status["ca"]["sha256"])
 
 
 def served_fingerprint(server_context: ssl.SSLContext) -> str:

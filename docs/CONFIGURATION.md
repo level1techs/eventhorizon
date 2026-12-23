@@ -30,7 +30,7 @@ changed. `docker compose -f docker-compose.release.yml restart` does not apply t
 | `WELC_CORS_ORIGINS` | empty | Comma-separated origins allowed to call the API from other sites. Empty means same-origin only (no CORS headers). `*` allows any origin but disables credentialed CORS (browsers forbid combining them); set explicit origins to allow credentials. |
 | `WELC_API_DOCS` | `false` | Serve the interactive API docs at `/docs`, `/redoc` and `/openapi.json`. They are public when enabled. |
 | `WELC_FORWARDED_ALLOW_IPS` | `127.0.0.1` | Peers whose `X-Forwarded-For` / `X-Forwarded-Proto` headers are trusted: comma-separated addresses or CIDR ranges, or `*` for any. See "Behind a reverse proxy". |
-| `WELC_VERSION` | `0.1.15` | Version string reported by `/api/v1`, `GET /api/v1/config` and, to signed-in callers, `/api/v1/health`. Usually left alone. |
+| `WELC_VERSION` | `0.1.16` | Version string reported by `/api/v1`, `GET /api/v1/config` and, to signed-in callers, `/api/v1/health`. Usually left alone. |
 
 ### Identity
 
@@ -140,6 +140,33 @@ ignored (the log says so) and can be deleted. With neither, ingest is open and
 the startup log warns about it. Authenticated `/api/v1/health` counts rejected
 ingest tokens, so a forwarder or the bridge with the wrong token shows there.
 
+### Per-machine ingest keys
+
+Besides the shared `WELC_INGEST_TOKEN`, the collector keeps an accept list of
+per-machine ingest keys (`ehk_...`) in the `ingest_keys` table. Generate a
+Linux script from the Linux Helper while signed in: the UI calls
+`POST /api/v1/config/ingest-keys` and then renders the script with the new key
+embedded (`GET /api/v1/helper/linux?key_id=<id>`). The key is written to the
+host's `/etc/eventhorizon-linux.env`; the collector records the first machine
+that uses it as that key's `computer`.
+
+- **Enforcement:** ingest requires a credential while `WELC_INGEST_TOKEN` is
+  set **or** at least one key is accepted. Any accepted key or the shared
+  token opens ingest; neither opens the admin API. Keep `WELC_INGEST_TOKEN`
+  set so the native WEF bridge and any shared-token forwarders keep working;
+  otherwise all forwarders need a per-machine key.
+- **Where the list lives:** the Linux Helper page lists keys, reveals them on
+  demand, shows the machine associated with each key and lets you delete one.
+  The API is admin-only: `GET /api/v1/config/ingest-keys`,
+  `POST /api/v1/config/ingest-keys`, `DELETE /api/v1/config/ingest-keys/{id}`.
+- **Rotation:** keys cannot be edited. Delete the old key (while ingest auth is
+  required, any machine still presenting it gets `401` on its next ingest) and
+  generate a new script from the Linux Helper, which mints and embeds a fresh
+  key. If `WELC_INGEST_TOKEN` is unset, deleting the last accepted key leaves
+  ingest open until the next key is created.
+- Accepted keys are also included in ingest redaction, so a key that appears
+  in a shell history or journal line is stored as `[redacted]`.
+
 ### TLS
 
 | Variable | Default | Effect |
@@ -149,9 +176,10 @@ ingest tokens, so a forwarder or the bridge with the wrong token shows there.
 | `WELC_CERT_DIR_HOST` | `./certs` | **Compose-only.** Host directory bind-mounted read-write at `/certs` for the app. OpenWEC mounts only its `openwec/` subdirectory (see "OpenWEC's copies" below) and the bridge only `bridge/`, both read-only. |
 | `WELC_TLS_CERT_FILE` | `server-cert.pem` | Server certificate. Relative names resolve under `WELC_CERT_DIR`; absolute paths are used as-is. |
 | `WELC_TLS_KEY_FILE` | `server-key.pem` | Server private key. |
-| `WELC_TLS_CA_FILE` | `ca.pem` | CA certificate. The CA private key is expected next to it as `ca-key.pem`. |
+| `WELC_TLS_CA_FILE` | `ca.pem` | Server CA certificate. Its private key is expected next to it as `ca-key.pem`; the separate client CA, when present, is `client-ca.pem` / `client-ca-key.pem` in the same directory. |
 | `WELC_TLS_EXTRA_SANS` | empty | Comma-separated extra SANs for the auto-generated server certificate. Each entry is auto-detected: a value that parses as an IP becomes `IP:<value>`, anything else becomes `DNS:<value>`. The host from `WELC_PUBLIC_URL` is added automatically. |
-| `WELC_TLS_KEY_GID` | `1000` | Group assigned to `server-key.pem` and to OpenWEC's copy of it (mode `0640`). OpenWEC runs as uid/gid 1000 and must be able to read the server key. `ca-key.pem` stays `0600`, owner only. Set to `0` to skip the `chown`. |
+| `WELC_TLS_CA_NAME_CONSTRAINTS` | empty | Comma-separated permitted DNS names for the auto-generated **server** CA (`x509.NameConstraints`; DNS names only, IP addresses are rejected with an explanatory error). Empty means unconstrained. It is applied only when the CA is first created and must cover every DNS name on the server certificate (`WELC_PUBLIC_URL` host, `WELC_WEF_HOSTNAME`, `WELC_HOSTNAME`, `localhost`, DNS entries in `WELC_TLS_EXTRA_SANS`); an existing CA is never rotated by this setting. Reissue an existing auto-mode CA through `POST /api/v1/config/tls/ca-scope` while no computers are enrolled. |
+| `WELC_TLS_KEY_GID` | `1000` | Group assigned to `server-key.pem` and to OpenWEC's copy of it (mode `0640`). OpenWEC runs as uid/gid 1000 and must be able to read the server key. `ca-key.pem` and `client-ca-key.pem` stay `0600`, owner only. Set to `0` to skip the `chown`. |
 | `WELC_WEB_TLS` | `false` | When truthy, the launcher (`backend/app/launch.py`, started by `run.sh`) issues the certificates first and serves the web UI and API over HTTPS only (TLS 1.2 or later; see "Serving the web UI over HTTPS"). |
 
 ### Compose deployment
@@ -842,7 +870,7 @@ curl -s -H "Authorization: Bearer $ADMIN_TOKEN" \
      http://<collector>:8000/api/v1/config | jq
 ```
 
-On first start with `WELC_TLS_MODE=auto` the collector creates its CA and
+On first start with `WELC_TLS_MODE=auto` the collector creates its CAs and
 server certificate in the shared certificate directory.  The startup log shows
 both SHA-256 fingerprints.
 
@@ -859,8 +887,9 @@ a deployment.
 
 `backend/app/tlsutil.py` generates, in-process:
 
-* `ca-key.pem` + `ca.pem` — RSA-4096, 10 years, `CN=Event Horizon Collector CA`
-* `server-key.pem` + `server-cert.pem` — RSA-2048, 1 year, signed by the CA
+* `ca-key.pem` + `ca.pem` — RSA-4096, 10 years, `CN=Event Horizon Collector CA`: the **server CA** that guests install as a trusted root, `/api/v1/config/ca-cert` serves and the bridge verifies. It signs the server certificate. When `WELC_TLS_CA_NAME_CONSTRAINTS` is set, it carries a critical DNS `NameConstraints` extension.
+* `client-ca-key.pem` + `client-ca.pem` — RSA-4096, 10 years, `CN=Event Horizon Collector Client CA`, unconstrained: signs per-machine WEF client certificates only. It is published to OpenWEC, never served as a trust anchor and never installed on guests.
+* `server-key.pem` + `server-cert.pem` — RSA-2048, 1 year, signed by the server CA.
 
 The server certificate's CN is the host of `WELC_PUBLIC_URL` (or
 `WELC_HOSTNAME` while it is unset). Its SANs are the names clients are told to
@@ -870,9 +899,36 @@ Container addresses are not included: clients cannot reach them. When you
 change the collector's address, list the old names in `WELC_TLS_EXTRA_SANS`
 until every enrolled machine has the new scripts.
 
+On a fresh auto install both CAs are generated. If `ca.pem` already exists
+without `client-ca.pem` (a directory from an earlier release), the collector
+stays in **legacy single-CA mode**: client certificates are signed by `ca.pem`
+and the log warns that the CA is legacy/unconstrained. When both exist the CA
+is **split** (`ca.split` in `/api/v1/config/tls`). An existing CA is never
+rotated, and setting `WELC_TLS_CA_NAME_CONSTRAINTS` on an existing directory
+only logs a warning; it does not retrofit constraints.
+
+Name constraints buy containment: a leaked server CA key can issue only names
+inside the permitted DNS subtrees instead of any hostname the guests trust.
+The limitations matter. Constraints are **DNS-only** (IP addresses are
+rejected because Windows does not reliably enforce IP name constraints, and
+the server certificate still carries `IP:127.0.0.1` and any configured IP
+SANs). They only bound names expressible as DNS subtrees (single-label names
+work as exact names), and Windows enforcement varies by name type. The
+permitted list must cover every DNS name the server certificate carries:
+`WELC_PUBLIC_URL`'s host, `WELC_WEF_HOSTNAME`, `WELC_HOSTNAME` (default
+`eventhorizon`), `localhost`, and DNS entries in `WELC_TLS_EXTRA_SANS`. If a
+later SAN change falls outside the existing subtrees, issuing the leaf fails
+clearly rather than producing an invalid certificate, and the CA must be
+reissued. The split's benefit also rests on an untested Windows assumption:
+whether Schannel needs the client CA in `LocalMachine\Root` to present the
+client certificate. The setup script trusts only the server CA in `Root`; if
+a guest fails to present its client certificate after the split, check that
+first (see `SECURITY.md`).
+
 The server key is written `0640` and assigned to `WELC_TLS_KEY_GID` (default
-`1000`, the uid/gid OpenWEC runs as). The CA key is written `0600`, readable
-by the collector only; OpenWEC never needs it. Certificates are `0644`.
+`1000`, the uid/gid OpenWEC runs as). The CA keys (`ca-key.pem`,
+`client-ca-key.pem`) are written `0600`, readable by the collector only;
+OpenWEC never needs them. Certificates are `0644`.
 
 Certificates are issued at startup and by a daily check, never as a side
 effect of a request. Generation is idempotent: an existing CA is **never**
@@ -895,10 +951,12 @@ listener actually serves.
 
 OpenWEC never sees the certificate directory itself. At startup and then once
 a day the collector copies what OpenWEC needs into `<cert dir>/openwec/`:
-`ca.pem`, `server-cert.pem`, `server-key.pem` (`0640`, group
+`ca.pem`, `client-ca.pem` (what OpenWEC uses as `ca_certificate` to verify
+WEF client certificates; in legacy single-CA mode the collector publishes the
+one CA under both names), `server-cert.pem`, `server-key.pem` (`0640`, group
 `WELC_TLS_KEY_GID`), `wef-hostname`, and `generation`, a SHA-256 digest of the
-other four that is written last. Compose mounts only that directory into the
-`openwec` container, at `/certs`, so the CA private key never exists there.
+other five that is written last. Compose mounts only that directory into the
+`openwec` container, at `/certs`, so the CA private keys never exist there.
 Files are rewritten only when their bytes change. A server certificate that
 does not match its key (for example halfway through replacing both by hand)
 is not copied; OpenWEC keeps the pair it has, and the log says why.
@@ -909,16 +967,19 @@ the restart policy starts it again on the new files. That also covers a new
 WEF host. At startup the container waits up to 60 s for the files and then
 exits with the list of what is missing.
 
-The top-level files in the certificate directory are unchanged from earlier
-releases, except that `ca-key.pem` is now readable by its owner only, which
-OpenWEC never needed; rolling back to a build that mounts the whole directory
-needs no step. Leave the `openwec/` directory in place; the collector creates
-it once and never replaces it.
+A new auto install adds `client-ca.pem` and `client-ca-key.pem` next to the
+server CA. Otherwise the top-level files match earlier releases, except that
+`ca-key.pem` is readable by its owner only, which OpenWEC never needed;
+rolling back to a build that mounts the whole directory needs no step. Leave
+the `openwec/` directory in place; the collector creates it once and never
+replaces it. The bridge mounts only `bridge/ca.pem`, which stays the server CA.
 
 Fingerprints (uppercase, colon-separated SHA-256) are available from:
 
-* `GET /api/v1/config/tls` — public; includes server subject/issuer/SANs and
-  the CA fingerprint.
+* `GET /api/v1/config/tls` - public; includes server subject/issuer/SANs,
+  `server.constrained`, the server CA fingerprint and `ca.constraints`,
+  `ca.split`, `ca.client_sha256` and `ca.client_sha1` (both pairs are the same
+  certificate in legacy single-CA mode).
 * `GET /api/v1/health` (authenticated) — `tls.fingerprint_short`.
 
 They match `openssl x509 -in cert.pem -noout -fingerprint -sha256`.
@@ -931,9 +992,14 @@ WELC_TLS_MODE=provided
 
 The app requires `server-cert.pem`, `server-key.pem` and `ca.pem` under
 `WELC_CERT_DIR` and fails startup with a clear error if any is missing.  It
-never generates or regenerates a certificate in this mode. `ca-key.pem` (next
-to `ca.pem`) is needed only to issue WEF client certificates; without it,
-`POST /api/v1/config/wef-client-cert` answers 503.
+never generates or regenerates a certificate in this mode. If `client-ca.pem`
+is also supplied (with `client-ca-key.pem`), it signs WEF client certificates
+and the CA is reported as split; without it the provided `ca.pem` is the
+legacy single CA. A provided CA with its own `NameConstraints` is reported by
+`/api/v1/config/tls` and checked when issuing the server leaf; the collector
+never modifies a provided CA. `ca-key.pem` (next to `ca.pem`) is needed only
+to issue WEF client certificates in legacy single-CA mode; without a usable
+signing key, `POST /api/v1/config/wef-client-cert` answers 503.
 
 The collector never renews provided certificates; within 30 days of expiry it
 warns daily. Replace the certificate and the key together: the next daily
@@ -987,9 +1053,10 @@ do this by hand only if that step failed or WEF is configured by hand.
 
 ### WEF client certificates (mutual TLS)
 
-OpenWEC authenticates WEF clients with mutual TLS: trusting the collector CA is
-not enough, each Windows machine must also present its own client certificate.
-Issue one per machine:
+OpenWEC authenticates WEF clients with mutual TLS: trusting the server CA is
+not enough, each Windows machine must also present its own client certificate,
+signed by the client CA (`client-ca.pem`) or, in legacy single-CA mode, by
+`ca.pem`. Issue one per machine:
 
 ```
 POST /api/v1/config/wef-client-cert      (admin-only)
@@ -998,7 +1065,8 @@ POST /api/v1/config/wef-client-cert      (admin-only)
 
 The response contains `pfx_b64`, a 24-character one-time `password`,
 `thumbprint_sha1`, `subject`, `not_after`, `ca_sha1`, `ca_sha256`, and the
-`hostname` it was issued for. The certificate is RSA-2048, valid 825 days,
+`hostname` it was issued for. `ca_sha1`/`ca_sha256` identify the issuing
+client CA (the same as the server CA in legacy single-CA mode). The certificate is RSA-2048, valid 825 days,
 `CA:FALSE`, `digitalSignature` + `keyEncipherment`, `clientAuth` EKU, with the
 FQDN as CN and DNS SAN (plus the short name as a second SAN when it differs).
 The key and PFX are generated in memory and never written to the certificate
@@ -1010,22 +1078,61 @@ The Windows Helper downloads the PFX as `<fqdn>.pfx` and shows the password
 once. Save them next to the generated setup script as `wef-client.pfx` and
 `wef-client.password`; the script imports the certificate into
 `LocalMachine\My`, grants NETWORK SERVICE read access to its private key, deletes
-both files once the import is verified, and writes `IssuerCA` into the
-SubscriptionManager URL. Nothing sets a WinRM client thumbprint: Windows picks
+both files once the import is verified, trusts the server CA in
+`LocalMachine\Root`, and writes the client CA SHA-1 as `IssuerCA` into the
+SubscriptionManager URL (the installed-certificate chain check also compares
+the client CA SHA-1). Nothing sets a WinRM client thumbprint: Windows picks
 the machine certificate issued by the CA that `IssuerCA` names.
 
-`GET /api/v1/config/ca-info` (public) returns the CA fingerprints used for
-`IssuerCA`:
+`GET /api/v1/config/ca-info` (public) returns both CA fingerprints:
 
 ```json
-{"sha1": "BEBCA8…", "sha256": "9F:99:…", "pem_url": "/api/v1/config/ca-cert"}
+{"sha1": "BEBCA8…", "sha256": "9F:99:…", "client_sha1": "…", "client_sha256": "…", "pem_url": "/api/v1/config/ca-cert"}
 ```
 
-It is public by design: the WEF client needs the fingerprint before it has a
-certificate. Rotating the CA invalidates every client certificate; reissue
-them afterwards. Generated scripts carry the CA fingerprints from the moment
-they are generated (the WEF script and the https laptop script trust no other
-CA), so generate new scripts after a CA rotation.
+`sha1`/`sha256` identify the server CA served by `pem_url` and trusted in
+`LocalMachine\Root`; `client_sha1` is the `IssuerCA` value for the client CA
+and `client_sha256` is its display fingerprint. In legacy single-CA mode the
+two pairs are identical. It is public by design: the WEF client needs the
+fingerprints before it has a certificate. Rotating either CA invalidates every
+client certificate; reissue them afterwards. Generated scripts carry the
+server CA and client CA pins from the moment they are generated (the WEF
+script trusts no other server CA and selects no other client CA), so generate
+new scripts after a CA rotation.
+
+### CA scope and reissue (`WELC_TLS_MODE=auto`)
+
+An existing CA is never rotated automatically. To give an existing auto-mode
+install name constraints (or change them) while nothing has trusted it yet:
+
+```
+POST /api/v1/config/tls/ca-scope      (admin-only)
+{"domains": ["collector.example.com", "eventhorizon", "localhost"], "confirm": true}
+```
+
+- `409` unless `WELC_TLS_MODE=auto`, unless `confirm` is exactly `true`, and
+  unless `SELECT COUNT(*) FROM computers` is `0` (reissue is safe only while no
+  devices are enrolled).
+- `400` for a non-list, an IP address (constraints are DNS-only), invalid DNS
+  syntax, an empty list, or a list that does not cover every required server
+  DNS SAN (`WELC_PUBLIC_URL` host, WEF host, `WELC_HOSTNAME`, `localhost`,
+  DNS `WELC_TLS_EXTRA_SANS`). Validation happens before any file is replaced.
+- On success the collector builds and validates a fresh constrained server CA,
+  a fresh unconstrained client CA and a fresh server leaf, replaces
+  `ca.pem`, `ca-key.pem`, `client-ca.pem`, `client-ca-key.pem`,
+  `server-cert.pem` and `server-key.pem`, republishes OpenWEC's and the
+  bridge's copies, and returns
+  `{"status": "ok", "restart_required": bool, "ca": {...}}` with the new CA
+  readout (`subject`, `sha256`, `constraints`, `split`, `client_sha1`,
+  `client_sha256`, `not_after`, `days_left`, `pem_url`). If `WELC_WEB_TLS` is
+  on and the HTTPS listener cannot be swapped live, `restart_required` is
+  `true`; the Configuration page shows a restart note. Every Windows guest
+  must install the new server CA (generate new setup scripts).
+
+The Configuration page's TLS panel shows `Constrained to: …` or
+`Unconstrained`, and offers the field and **Set CA scope** button only in auto
+mode with zero enrolled computers and an unconstrained CA; otherwise it is
+read-only with the reason.
 
 ### Upgrading from the legacy layout
 
@@ -1445,14 +1552,18 @@ is served.
 | --- | --- | --- | --- |
 | `GET` | `/api/v1/config` | admin | Effective config, defaults, TLS summary. |
 | `PUT` | `/api/v1/config` | admin | Update overrides (see semantics above). |
-| `GET` | `/api/v1/config/tls` | public | TLS mode, server certificate, CA fingerprint. |
-| `GET` | `/api/v1/config/ca-cert` | public | Download the CA PEM. |
-| `GET` | `/api/v1/config/ca-info` | public | CA SHA-1/SHA-256 fingerprints and the CA PEM URL (WEF `IssuerCA`). |
+| `GET` | `/api/v1/config/tls` | public | TLS mode, server certificate (`constrained`), server CA fingerprint with `constraints`/`split`, and client CA fingerprints. |
+| `GET` | `/api/v1/config/ca-cert` | public | Download the server CA PEM. |
+| `GET` | `/api/v1/config/ca-info` | public | Server CA SHA-1/SHA-256 and client CA SHA-1/SHA-256 fingerprints, plus the server CA PEM URL. |
+| `POST` | `/api/v1/config/tls/ca-scope` | admin | Reissue the auto-mode server/client CAs and server certificate with DNS name constraints (`domains`, `confirm: true`); 409 unless auto mode, confirmed and no computers enrolled. |
 | `POST` | `/api/v1/config/wef-client-cert` | admin | Issue a per-machine WEF client certificate as a password-protected PFX. |
+| `GET` | `/api/v1/config/ingest-keys` | admin | List per-machine ingest keys with the machine that first used each key, timestamps and `env_token_set`. |
+| `POST` | `/api/v1/config/ingest-keys` | admin | Mint a new per-machine ingest key (`ehk_...`) and add it to the accept list. |
+| `DELETE` | `/api/v1/config/ingest-keys/{key_id}` | admin | Revoke a per-machine ingest key immediately (404 if missing). |
 | `POST` | `/api/v1/llm/test` | admin | Probe the configured endpoint. |
 | `GET` | `/api/v1/health` | public | `ok` / `busy` (200) or `error` (503); authenticated callers also get TLS days left, rejected ingest tokens, LLM reachability and the history heads. |
 | `GET` | `/api/v1/config/windows-helper` | public | Onboarding script. It never contains the ingest token; authenticated (or open-mode) callers get the token in the response, to save as `ingest.token` next to the script (`token_delivery: file`). `token_required` is reported to everyone. |
-| `GET` | `/api/v1/config/linux-helper` | public | Onboarding script for Linux. The ingest token is embedded only for authenticated (or open-mode) callers (`token_delivery: embedded`); `token_required` is reported to everyone. |
+| `GET` | `/api/v1/config/linux-helper` | public | Onboarding script for Linux. The ingest token is embedded only for authenticated (or open-mode) callers (`token_delivery: embedded`); `token_required` is reported to everyone. With `?key_id=<id>` (authenticated only) that per-machine key is embedded instead and `key_id` is echoed in the response. |
 | `GET` | `/api/v1/config/laptop-script` | admin | On-demand PowerShell forwarder for laptops. Admin-only because the response includes the ingest token; the script itself never embeds it (`token_delivery: file`). |
 
 

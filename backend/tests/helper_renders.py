@@ -24,6 +24,7 @@ from app.windows_helper import (
 
 CA_SHA1 = "A1B2C3D4E5F60718293A4B5C6D7E8F9012345678"
 CA_SHA256 = "9F99" * 16
+CLIENT_CA_SHA1 = "B2C3D4E5F60718293A4B5C6D7E8F901234567890"
 SYSMON_SHA256 = "0123456789abcdef" * 4
 SIGNED_IN_TOKEN = "tok_EN.123-xyz"
 ENDPOINTS = (("http", "192.0.2.10", "8000"), ("https", "collector.example", "8443"))
@@ -52,6 +53,7 @@ def windows_scripts() -> dict:
                         profile=profile, forwarder=forwarder, ca_sha1=CA_SHA1,
                         wef_host="wef.example", token_required=required,
                         sysmon_sha256=SYSMON_SHA256, ca_sha256=CA_SHA256,
+                        client_ca_sha1=CLIENT_CA_SHA1,
                     )
     return scripts
 
@@ -66,6 +68,7 @@ def forwarder_snippets() -> dict:
                 step = get_forwarder_step(
                     forwarder, f"{scheme}://{host}:{port}", host, port, required,
                     ca_sha1=CA_SHA1, wef_host="wef.example", ca_sha256=CA_SHA256,
+                    client_ca_sha1=CLIENT_CA_SHA1,
                 )
                 snippets[f"snippet/{forwarder}/{scheme}/{state}"] = step["command"]
     return snippets

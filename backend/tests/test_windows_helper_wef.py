@@ -68,8 +68,9 @@ class SubscriptionManagerValueTest(unittest.TestCase):
             "cannot be selected; enable TLS on the collector and generate a new script."
         )
         self.assertIn(message, script)
-        # IssuerCA is the pinned CA SHA-1, not a value fetched at run time.
-        self.assertIn("$WefIssuerCa = $WefCaSha1", script)
+        # IssuerCA is the pinned client CA SHA-1, not a value fetched at run time.
+        self.assertIn("$WefIssuerCa = $WefClientCaSha1", script)
+        self.assertIn("$WefClientCaSha1 = ''", script)
         self.assertNotIn("/api/v1/config/ca-info", script)
 
     def test_python_fallback_is_uppercase_hex_without_colons(self):
@@ -205,7 +206,7 @@ class InstalledCertificateTest(unittest.TestCase):
             "$_.HasPrivateKey -and $_.NotAfter -gt $now.AddDays(14) -and",
             "($_.EnhancedKeyUsageList | Where-Object { $_.ObjectId -eq '1.3.6.1.5.5.7.3.2' })",
             "$c.ChainPolicy.RevocationMode = 'NoCheck'",
-            "$c.ChainElements[$c.ChainElements.Count - 1].Certificate.Thumbprint -eq $WefCaSha1",
+            "$c.ChainElements[$c.ChainElements.Count - 1].Certificate.Thumbprint -eq $WefClientCaSha1",
             "} | Sort-Object NotAfter -Descending | Select-Object -First 1",
             "OK: using the installed WEF client certificate",
         ):

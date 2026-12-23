@@ -57,6 +57,17 @@ class OpenwecFilesTest(unittest.TestCase):
     def test_openwecd_has_time_to_shut_down(self):
         self.assertEqual(self.openwec["stop_grace_period"], "20s")
 
+    def test_openwec_verifies_client_certificates_with_the_client_ca(self):
+        template = tomllib.loads((ROOT / "openwec" / "openwec.conf.toml").read_text())
+        self.assertEqual(
+            template["collectors"][0]["authentication"]["ca_certificate"],
+            "__CERT_DIR__/client-ca.pem",
+        )
+        self.assertEqual(
+            template["collectors"][0]["authentication"]["server_certificate"],
+            "__CERT_DIR__/server-cert.pem",
+        )
+
 
 class BridgeDeliveryTest(unittest.TestCase):
     def setUp(self):

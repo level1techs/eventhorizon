@@ -23,7 +23,6 @@ import asyncio
 import json
 import logging
 import os
-import secrets
 import time
 import zlib
 from datetime import datetime, timezone
@@ -32,6 +31,7 @@ from typing import Any
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse
 
+from app import auth, ingest_keys
 from app.bodylimit import BodyTooLarge, gunzip, read_body
 from app.config import settings
 from app.database import get_db
@@ -114,14 +114,15 @@ def _is_es_client(request: Request) -> bool:
     )
 
 
-def _token_ok(request: Request) -> bool:
-    """Same rule as POST /api/v1/events/ingest: public when unset."""
-    if not settings.ingest_token:
-        return True
-    scheme, _, value = (request.headers.get("authorization") or "").partition(" ")
-    if scheme.strip().lower() != "bearer" or not value.strip():
-        return False
-    return secrets.compare_digest(value.strip(), settings.ingest_token)
+def _token_ok(request: Request) -> tuple[bool, int | None]:
+    """Same rule as POST /api/v1/events/ingest: open when no credential exists.
+
+    Returns ``(accepted, matched_key_id)``; the key id is None for the shared
+    WELC_INGEST_TOKEN, matching auth._ingest_credential.
+    """
+    if not auth.ingest_auth_required():
+        return True, None
+    return auth._ingest_credential(request)
 
 
 def _unauthorized() -> JSONResponse:
@@ -556,8 +557,10 @@ async def _store(ops: list[dict], items: list[dict]) -> None:
 
 async def _handle_bulk(request: Request) -> JSONResponse:
     started = time.monotonic()
-    if not _token_ok(request):
+    accepted, key_id = _token_ok(request)
+    if not accepted:
         return _unauthorized()
+    request.state.ingest_key_id = key_id
 
     try:
         raw = await read_body(request)
@@ -599,6 +602,12 @@ async def _handle_bulk(request: Request) -> JSONResponse:
                 "error": {"type": "internal_error", "reason": "bulk store failed; retry the request"},
                 "status": 500,
             },
+        )
+
+    if ops:
+        await ingest_keys.record_use(
+            getattr(request.state, "ingest_key_id", None),
+            str(ops[0]["mapped"].get("source_computer") or ""),
         )
 
     had_errors = any(

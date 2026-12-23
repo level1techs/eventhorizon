@@ -352,8 +352,8 @@ in `LocalMachine\My` or `LocalMachine\CA`; remove it the same way only when
 `wef-client.password` next to the script, and grants NETWORK SERVICE
 (`S-1-5-20`) read access to the key file under `MachineKeys` or
 `Crypto\Keys`. On a later run without the files it uses an installed
-certificate that chains to the collector CA, which is never recorded as the
-script's. Undo only for a thumbprint in `ours.txt`:
+certificate whose chain root matches the pinned client CA, which is never
+recorded as the script's. Undo only for a thumbprint in `ours.txt`:
 
 ```powershell
 Remove-Item -LiteralPath 'Cert:\LocalMachine\My\<CLIENT_CERT thumbprint>' -DeleteKey

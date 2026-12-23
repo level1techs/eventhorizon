@@ -21,7 +21,7 @@ from app import endpoint, tlsutil
 from app.config import settings
 
 FIELDS = ("cert_dir", "tls_mode", "public_url", "wef_hostname", "hostname", "tls_extra_sans")
-PUBLISHED = ("ca.pem", "server-cert.pem", "server-key.pem", "wef-hostname")
+PUBLISHED = ("ca.pem", "client-ca.pem", "server-cert.pem", "server-key.pem", "wef-hostname")
 
 
 def mode(path: Path) -> int:
@@ -87,7 +87,7 @@ class PublishTest(_CertDirTest):
             self.assertEqual((self.target / name).read_bytes(), (self.cert_dir / name).read_bytes(), name)
         self.assertFalse((self.target / "ca-key.pem").exists())
         self.assertEqual(mode(self.target / "server-key.pem"), 0o640)
-        for name in ("ca.pem", "server-cert.pem", "wef-hostname", "generation"):
+        for name in ("ca.pem", "client-ca.pem", "server-cert.pem", "wef-hostname", "generation"):
             self.assertEqual(mode(self.target / name), 0o644, name)
         self.assertEqual(mode(self.target), 0o755)
         self.assertEqual((self.target / "generation").read_text().strip(), result["generation"])
@@ -125,6 +125,27 @@ class PublishTest(_CertDirTest):
         self.assertNotEqual(second["generation"], first["generation"])
         self.assertEqual(
             (self.target / "server-cert.pem").read_bytes(), (self.cert_dir / "server-cert.pem").read_bytes()
+        )
+
+    def test_openwec_gets_the_client_ca_for_client_verification(self):
+        self.publish()
+        self.assertEqual(
+            (self.target / "client-ca.pem").read_bytes(),
+            (self.cert_dir / "client-ca.pem").read_bytes(),
+        )
+        self.assertNotEqual(
+            (self.target / "client-ca.pem").read_bytes(),
+            (self.target / "ca.pem").read_bytes(),
+        )
+        self.assertFalse((self.target / "client-ca-key.pem").exists())
+
+    def test_legacy_single_ca_is_published_under_the_client_ca_name(self):
+        (self.cert_dir / "client-ca.pem").unlink()
+        (self.cert_dir / "client-ca-key.pem").unlink()
+        self.publish()
+        self.assertEqual(
+            (self.target / "client-ca.pem").read_bytes(),
+            (self.target / "ca.pem").read_bytes(),
         )
 
     def test_a_new_wef_host_changes_the_generation(self):

@@ -1382,12 +1382,12 @@ preflight() {
   token_check_rc=0
   token_check || token_check_rc=$?
   if [ "$token_check_rc" -eq 3 ]; then
-    echo "ERROR: the collector rejected this script's ingest token. Download the script again while signed in, or check WELC_INGEST_TOKEN on the collector. Nothing was changed." >&2
-    exit 3
+    prompt_for_ingest_token || exit 3
   elif [ "$token_check_rc" -ne 0 ]; then
     die "the collector did not answer an ingest check at $COLLECTOR_URL; nothing was changed."
+  else
+    echo "  ingest token: accepted"
   fi
-  echo "  ingest token: accepted"
 
   detect_self_ingest
   if [ -n "$SELF_INGEST_REASON" ]; then
@@ -1867,6 +1867,55 @@ __TOKEN_CHECK_PY__
 PYEOF
 }
 
+# A rejected (or missing) ingest key can be replaced without downloading a
+# new script: prompt for a key the operator copied from the collector UI,
+# validate it with the same probe token_check uses, and continue. Only an
+# attached terminal is prompted; scripts run by automation or the systemd
+# shipper never block on input.
+prompt_for_ingest_token() {
+  if [ "$#" -ge 1 ]; then
+    reason="$1"
+  else
+    reason="the collector rejected this script's ingest key"
+  fi
+  echo "ERROR: $reason." >&2
+  echo "In the Event Horizon UI, open Linux Helper -> Generate Script (this mints a key)," >&2
+  echo "then open Ingest keys -> Show -> Copy, and paste the key here." >&2
+  if [ ! -t 0 ]; then
+    echo "No terminal is attached to prompt for a key. Re-run this script interactively, or download a new script while signed in. Nothing was changed." >&2
+    return 1
+  fi
+  while :; do
+    printf 'Paste the ingest key (blank to abort): ' >&2
+    pasted=""
+    IFS= read -r pasted || return 1
+    pasted="${pasted%$'\r'}"
+    if [ -z "$pasted" ]; then
+      echo "No key pasted; aborting. Nothing was changed." >&2
+      return 1
+    fi
+    case "$pasted" in
+      *[!A-Za-z0-9._~+/=-]*)
+        echo "That key has characters an ingest key cannot contain (allowed: A-Z a-z 0-9 . _ ~ + / = -). Try again." >&2
+        continue
+        ;;
+    esac
+    COLLECTOR_TOKEN="$pasted"
+    prompt_rc=0
+    token_check || prompt_rc=$?
+    if [ "$prompt_rc" -eq 0 ]; then
+      echo "  ingest token: accepted"
+      return 0
+    fi
+    if [ "$prompt_rc" -eq 3 ]; then
+      echo "That key was rejected, check you copied the full key and try again." >&2
+      continue
+    fi
+    echo "ERROR: the collector did not answer an ingest check at $COLLECTOR_URL; nothing was changed." >&2
+    return 1
+  done
+}
+
 probe_post() {
   (
     export EH_COLLECTOR_TOKEN="$COLLECTOR_TOKEN"
@@ -2050,9 +2099,7 @@ if [ "$UNINSTALL" -eq 1 ]; then
 fi
 
 if [ "$TOKEN_REQUIRED" = "1" ] && [ -z "$COLLECTOR_TOKEN" ]; then
-  echo "ERROR: this collector requires an ingest token, and this script was downloaded without it." >&2
-  echo "Sign in to the Event Horizon web UI, download the script again and run that copy. Nothing was changed." >&2
-  exit 3
+  prompt_for_ingest_token "this collector requires an ingest token, and this script was downloaded without it" || exit 3
 fi
 
 preflight

@@ -37,6 +37,9 @@ class KeyPermissionsTest(unittest.TestCase):
     def test_new_ca_key_is_owner_only(self):
         self.assertEqual(mode(self.paths["ca_key"]), 0o600)
 
+    def test_new_client_ca_key_is_owner_only(self):
+        self.assertEqual(mode(self.paths["client_ca_key"]), 0o600)
+
     def test_server_key_stays_readable_for_openwec_group(self):
         self.assertEqual(mode(self.paths["key"]), 0o640)
 
@@ -44,6 +47,9 @@ class KeyPermissionsTest(unittest.TestCase):
         os.chmod(self.paths["ca_key"], 0o640)  # what earlier releases wrote
         tlsutil.ensure_certs()
         self.assertEqual(mode(self.paths["ca_key"]), 0o600)
+        os.chmod(self.paths["client_ca_key"], 0o640)
+        tlsutil.ensure_certs()
+        self.assertEqual(mode(self.paths["client_ca_key"]), 0o600)
         self.assertEqual(mode(self.paths["key"]), 0o640)
 
     def test_no_temporary_key_files_left_behind(self):

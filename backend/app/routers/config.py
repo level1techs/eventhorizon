@@ -13,7 +13,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 
-from app import auth, history, search, tlsutil, wefcert
+from app import auth, history, ingest_keys, search, tlsutil, wefcert
 from app.config import env_llm_api_key, env_llm_defaults, env_retention_defaults, settings
 from app.database import db_path_from_url, get_db
 from app.bodylimit import MAX_BATCH_BYTES
@@ -792,15 +792,16 @@ def _render_or_409(render, /, *args, **kwargs):
 def _helper_token(request: Request) -> tuple[str, bool]:
     """The ingest token for this caller, and whether the collector requires one.
 
-    The token is revealed only to an authenticated (or open-mode) caller. The
-    requirement is the collector's state and is reported to every caller: it
-    is not a secret, and a script generated without a required token must say
-    so instead of failing later.
+    The shared token is revealed only to an authenticated (or open-mode)
+    caller.  ``token_required`` is the collector's state (the shared env token
+    or any accepted per-machine key) and is reported to every caller: a script
+    generated without a required token must say so instead of failing later.
     """
+    required = auth.ingest_auth_required()
     token = settings.ingest_token or ""
     if getattr(request.state, "authenticated", False):
-        return token, bool(token)
-    return "", bool(token)
+        return token, required
+    return "", required
 
 
 # ---- Sysmon configuration profiles ----------------------------------------
@@ -858,14 +859,24 @@ def _sysmon_metadata(profile: str, path: Path) -> dict:
     return meta
 
 
-def _ca_pins() -> tuple[str, str]:
-    """(SHA-1, SHA-256) of the collector CA for the scripts to pin; ('', '') without one."""
+def _ca_pins() -> tuple[str, str, str]:
+    """Pins for the helper scripts: server CA SHA-1/SHA-256 and client CA SHA-1.
+
+    The server CA is trusted in LocalMachine\\Root and downloaded from
+    /config/ca-cert; the client CA SHA-1 selects the client certificate as
+    IssuerCA. Without a CA (TLS off) all three stay empty and the script says
+    so; the UI already marks WEF unavailable in that mode.
+    """
     try:
         fingerprints = wefcert.ca_fingerprints()
     except Exception as exc:  # noqa: BLE001 - the helper must still render
         logger.warning("CA fingerprints unavailable for the helper script: %s", exc)
-        return "", ""
-    return fingerprints["sha1"], fingerprints["sha256"]
+        return "", "", ""
+    return (
+        fingerprints["sha1"],
+        fingerprints["sha256"],
+        fingerprints["client_sha1"],
+    )
 
 
 def _sysmon_sha256(profile: str) -> str:
@@ -949,12 +960,13 @@ async def get_windows_helper(
         _render_or_409(require_embeddable_token, settings.ingest_token)
     collector_base = address.http.base_url
 
-    # The WEF block trusts only the CA whose fingerprints it carries and uses
-    # its SHA-1 as IssuerCA. Without a CA (TLS off) the pins stay empty and
-    # the script says so; the UI already marks WEF unavailable in that mode.
-    ca_sha1, ca_sha256 = ("", "")
+    # The WEF block trusts the server CA whose fingerprints it carries and
+    # uses the client CA SHA-1 as IssuerCA. Without a CA (TLS off) all pins
+    # stay empty and the script says so; the UI already marks WEF unavailable
+    # in that mode.
+    ca_sha1, ca_sha256, client_ca_sha1 = ("", "", "")
     if effective_forwarder == "wef":
-        ca_sha1, ca_sha256 = _ca_pins()
+        ca_sha1, ca_sha256, client_ca_sha1 = _ca_pins()
 
     script = _render_or_409(
         generate_windows_script,
@@ -968,6 +980,7 @@ async def get_windows_helper(
         token_required=token_required,
         sysmon_sha256=_sysmon_sha256(sysmon_profile),
         ca_sha256=ca_sha256,
+        client_ca_sha1=client_ca_sha1,
     )
     instructions = get_windows_instructions(effective_forwarder, token_required=token_required)
     forwarder_step = _render_or_409(
@@ -981,6 +994,7 @@ async def get_windows_helper(
         ca_sha1=ca_sha1,
         wef_host=address.wef_host,
         ca_sha256=ca_sha256,
+        client_ca_sha1=client_ca_sha1,
     )
     verify_step = get_verify_step(effective_forwarder)
     return {
@@ -1041,8 +1055,8 @@ async def get_laptop_script(
         # outside the same character set: report an unusable token now.
         _render_or_409(require_embeddable_token, settings.ingest_token)
     collector_url = f"{scheme}://{ip}:{port}"
-    # An https laptop script trusts only the collector CA it carries.
-    ca_sha1, ca_sha256 = _ca_pins() if scheme == "https" else ("", "")
+    # An https laptop script trusts only the server CA it carries.
+    ca_sha1, ca_sha256, _client_sha1 = _ca_pins() if scheme == "https" else ("", "", "")
     script = _render_or_409(
         generate_laptop_script,
         collector_ip=ip,
@@ -1081,11 +1095,28 @@ async def get_linux_helper(
     request: Request,
     computer: str = Query(None, description="Target computer hostname"),
     profile: str = Query("baseline", description="Profile: baseline or investigate"),
+    key_id: int | None = Query(
+        None, description="Per-machine ingest key id to embed (authenticated callers only)"
+    ),
 ):
     _refuse_collector_ip(request)
     address = _collector_address()
     ip, port, scheme = address.http.host, address.http.port, address.http.scheme
     token, token_required = _helper_token(request)
+    embedded_key_id: int | None = None
+    if key_id is not None and getattr(request.state, "authenticated", False):
+        db = await get_db()
+        try:
+            row = await (await db.execute(
+                "SELECT id, token FROM ingest_keys WHERE id = ?", (key_id,)
+            )).fetchone()
+        finally:
+            await db.close()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Ingest key not found")
+        token = str(row["token"])
+        token_required = True
+        embedded_key_id = int(row["id"])
     script = _render_or_409(
         generate_linux_script,
         collector_ip=ip,
@@ -1110,7 +1141,74 @@ async def get_linux_helper(
         # The bash script carries the token for authenticated callers and
         # writes it to a 0600 env file; signed-out copies exit 3.
         "token_delivery": "embedded",
+        # The per-machine key embedded in this script, or null (shared/preview).
+        "key_id": embedded_key_id,
     }
+
+
+@router.get(
+    "/config/ingest-keys",
+    summary="List Ingest Keys",
+    description=(
+        "List the per-machine ingest keys accepted by the collector. `computer` is the "
+        "first machine that used the key (null until used); `last_used_at` is updated at "
+        "most once a minute. Admin-only; the list includes the key values so the UI can "
+        "show them on demand. `env_token_set` says whether the shared WELC_INGEST_TOKEN "
+        "is also accepted."
+    ),
+)
+async def list_ingest_keys():
+    db = await get_db()
+    try:
+        items = await ingest_keys.list_keys(db)
+    finally:
+        await db.close()
+    return {
+        "items": items,
+        "total": len(items),
+        "env_token_set": bool(settings.ingest_token),
+    }
+
+
+@router.post(
+    "/config/ingest-keys",
+    status_code=201,
+    summary="Create Ingest Key",
+    description=(
+        "Mint a new per-machine ingest key and add it to the accept list. The key is "
+        "returned here and in the list; forwarders send it as "
+        "`Authorization: Bearer <key>`. Admin-only. The Linux Helper calls this before "
+        "generating a script with the new key embedded."
+    ),
+)
+async def create_ingest_key():
+    db = await get_db()
+    try:
+        record = await ingest_keys.create(db)
+    finally:
+        await db.close()
+    logger.info("Ingest key %s created", record["id"])
+    return {"status": "ok", **record}
+
+
+@router.delete(
+    "/config/ingest-keys/{key_id}",
+    summary="Delete Ingest Key",
+    description=(
+        "Revoke a per-machine ingest key. Any machine still sending it is rejected "
+        "with 401 on its next ingest. Admin-only; immediate, no undo."
+    ),
+)
+async def delete_ingest_key(key_id: int):
+    db = await get_db()
+    try:
+        deleted = await ingest_keys.delete(db, key_id)
+    finally:
+        await db.close()
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Ingest key not found")
+    logger.info("Ingest key %s deleted", key_id)
+    return {"status": "ok"}
 
 
 # /stats is polled by every open dashboard; it counts the whole events table,
@@ -1316,12 +1414,12 @@ def _tls_check(expiry: dict) -> dict:
 
 
 def _ingest_auth_check(rejections: dict) -> dict:
-    if not settings.ingest_token:
+    if not auth.ingest_auth_required():
         return {"name": "ingest_auth", "status": "ok", "detail": "no ingest token required"}
     if rejections["count"]:
         detail = (
             f"{rejections['count']} rejected ingest tokens since start, last at "
-            f"{rejections['last_at']}; check WELC_INGEST_TOKEN on forwarders and the bridge"
+            f"{rejections['last_at']}; check WELC_INGEST_TOKEN, accepted keys, and the bridge"
         )
         return {"name": "ingest_auth", "status": "warn", "detail": detail}
     return {"name": "ingest_auth", "status": "ok", "detail": "no rejected tokens since start"}
@@ -1404,7 +1502,7 @@ async def health(request: Request):
         },
         "auth": {"mode": auth_state["mode"], "enabled": auth_state["enabled"]},
         "ingest_auth": {
-            "token_set": bool(settings.ingest_token),
+            "token_set": auth.ingest_auth_required(),
             "rejected": rejections["count"],
             "last_rejected_at": rejections["last_at"],
         },
@@ -1453,11 +1551,12 @@ async def get_ca_cert():
     "/config/ca-info",
     summary="Get CA Fingerprints",
     description=(
-        "Public fingerprints of the collector CA. sha1 is the uppercase hex "
-        "value Microsoft requires in the WEF SubscriptionManager IssuerCA "
-        "field; sha256 is the colon-separated display fingerprint. Public by "
-        "design: a WEF client needs the fingerprint before it has a client "
-        "certificate."
+        "Public fingerprints of the collector's CAs. sha1/sha256 identify the "
+        "server CA served by /config/ca-cert and trusted in LocalMachine\\Root; "
+        "client_sha1 is the client CA SHA-1 Microsoft requires in the WEF "
+        "SubscriptionManager IssuerCA field (in legacy single-CA mode it equals "
+        "sha1). Public by design: a WEF client needs the fingerprints before it "
+        "has a client certificate."
     ),
 )
 async def get_ca_info():
@@ -1475,7 +1574,85 @@ async def get_ca_info():
     return {
         "sha1": fingerprints["sha1"],
         "sha256": fingerprints["sha256"],
+        "client_sha1": fingerprints["client_sha1"],
+        "client_sha256": fingerprints["client_sha256"],
         "pem_url": "/api/v1/config/ca-cert",
+    }
+
+
+@router.post(
+    "/config/tls/ca-scope",
+    summary="Reissue CA with DNS Name Constraints",
+    description=(
+        "Replace the auto-mode server CA, client CA and server certificate so "
+        "the server CA permits only the listed DNS names (name constraints, "
+        "DNS-only). Requires WELC_TLS_MODE=auto, confirm=true and no enrolled "
+        "computers, because guests must be re-trusted with the new server CA. "
+        "Returns the new CA readout and restart_required when the HTTPS "
+        "listener could not be reloaded."
+    ),
+)
+async def set_ca_scope(payload: dict):
+    if tlsutil.tls_mode() != "auto":
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "CA scope can only be changed in WELC_TLS_MODE=auto; this collector uses "
+                f"WELC_TLS_MODE={tlsutil.tls_mode()}"
+            ),
+        )
+    if not isinstance(payload, dict) or payload.get("confirm") is not True:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "confirm: true is required to replace the collector CA, client CA and "
+                "server certificate"
+            ),
+        )
+
+    db = await get_db()
+    try:
+        row = await (await db.execute("SELECT COUNT(*) FROM computers")).fetchone()
+        enrolled = int(row[0]) if row else 0
+    finally:
+        await db.close()
+    if enrolled:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"CA scope cannot be changed while {enrolled} computer(s) are enrolled; "
+                "reissue is only possible with no devices enrolled"
+            ),
+        )
+
+    raw_domains = payload.get("domains")
+    if not isinstance(raw_domains, list) or not all(isinstance(entry, str) for entry in raw_domains):
+        raise HTTPException(
+            status_code=400,
+            detail="domains must be a list of DNS names",
+        )
+    try:
+        domains = tlsutil.validate_ca_scope(raw_domains)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    try:
+        result = await asyncio.to_thread(tlsutil.reissue_ca_scope, domains)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("CA scope reissue failed")
+        raise HTTPException(status_code=500, detail="Could not reissue the collector CA") from exc
+
+    logger.info(
+        "CA scope set to %s (restart_required=%s)",
+        ", ".join(domains),
+        result["restart_required"],
+    )
+    return {
+        "status": "ok",
+        "restart_required": result["restart_required"],
+        "ca": result["ca"],
     }
 
 

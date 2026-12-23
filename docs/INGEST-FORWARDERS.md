@@ -446,9 +446,10 @@ instance on the same `winlog.db`.
 ### Windows agentless (native WEF)
 
 WEF needs the collector's OpenWEC sidecar (`openwec` compose service, port
-5986) and the collector CA. OpenWEC 0.3.0 authenticates WEF clients with
+5986) and the collector server CA. OpenWEC 0.3.0 authenticates WEF clients with
 **mutual TLS** (`[collectors.authentication] type = "Tls"`), so each Windows
-machine must also present a client certificate signed by the collector CA.
+machine must also present a client certificate signed by the collector client
+CA (`client-ca.pem`; in legacy single-CA mode, by `ca.pem`).
 Without one the handshake ends with `NoCertificatesPresented` and OpenWEC
 never receives an event.
 
@@ -456,7 +457,7 @@ The reverse also holds: a bare `openssl s_client` or `curl` probe against
 `:5986` presents no client certificate, so OpenWEC logs warnings such as
 `NoCertificatesPresented` and drops the connection. That is expected mutual-TLS
 behaviour, not a fault. To verify the listener properly, present a client
-certificate issued from the collector CA (Windows Helper → Windows agentless (native WEF)).
+certificate issued by the collector client CA (Windows Helper → Windows agentless (native WEF)).
 
 #### Collector address in EndTo/NotifyTo
 
@@ -554,8 +555,8 @@ example the browser's download folder); there is no secure erase.
 
 On a later run, without the files, the script uses the certificate already
 installed in `LocalMachine\My` for this machine: one with a private key, the
-client authentication EKU, at least 14 more days of validity, and a chain to
-the pinned collector CA (the newest such certificate wins). It warns when the
+client authentication EKU, at least 14 more days of validity, and a chain whose
+root matches the pinned client CA SHA-1 (the newest such certificate wins). It warns when the
 certificate expires within 30 days, the only renewal signal an operator gets.
 With neither a PFX nor such a certificate it records a hard failure:
 
@@ -569,12 +570,13 @@ wef-client.pfx / wef-client.password, then re-run.
 
 #### 3. What the generated script does
 
-1. Trusts the collector CA. The script carries the CA's SHA-1 and SHA-256
-   from the moment it was generated. If that CA is not in `LocalMachine\Root`
-   yet, it downloads `/api/v1/config/ca-cert` into a staging folder inside
-   `%ProgramFiles%\EventHorizon`, refuses it unless both fingerprints match,
-   and adds it with `certutil`. This comes first: recognising an installed
-   client certificate needs the CA.
+1. Trusts the collector server CA. The script carries the server CA's SHA-1
+   and SHA-256 from the moment it was generated. If that CA is not in
+   `LocalMachine\Root` yet, it downloads `/api/v1/config/ca-cert` into a
+   staging folder inside `%ProgramFiles%\EventHorizon`, refuses it unless both
+   fingerprints match, and adds it with `certutil`. A separate client CA
+   SHA-1 pin is used for `IssuerCA` and for the installed-certificate chain
+   check; in legacy single-CA mode the two pins are the same.
 2. Imports the PFX into `Cert:\LocalMachine\My` with
    `Import-PfxCertificate`, or picks the installed certificate as described
    above, and re-reads the store to assert the certificate exists and
@@ -595,7 +597,7 @@ wef-client.pfx / wef-client.password, then re-run.
    `IssuerCA`. WinRM has no client setting for it; earlier versions of this
    script ran `winrm set winrm/config/client` with `CertificateThumbprint`,
    which Windows rejects.
-5. Writes the `SubscriptionManager` policy with the pinned CA SHA-1 as
+5. Writes the `SubscriptionManager` policy with the pinned client CA SHA-1 as
    `IssuerCA`. It updates this collector's own entry, the numbered value
    whose `Server=` host is the WEF host, in place; when there is none it
    takes the next free number. An entry for another collector is never
@@ -606,10 +608,11 @@ wef-client.pfx / wef-client.password, then re-run.
 Server=https://<collector>:5986/wsman/SubscriptionManager/WEC,Refresh=60,IssuerCA=<CA SHA-1>
 ```
 
-`IssuerCA` is the uppercase-hex SHA-1 with no colons (the same value as the
-`ClientCertificate/Thumbprint Role="issuer"` in the WEF policy). It comes
-from the script, not from the network at run time, so nobody on the way can
-substitute another CA; after a CA rotation, generate a new script. The
+`IssuerCA` is the uppercase-hex client CA SHA-1 with no colons (the same
+value as the `ClientCertificate/Thumbprint Role="issuer"` in the WEF policy).
+It comes from the script, not from the network at run time, so nobody on the
+way can substitute another CA; after a CA rotation, generate a new script
+(it carries both the server CA trust pin and the client CA `IssuerCA` pin). The
 `Server=` prefix is required: WEF parses the policy value as
 `Server=<url>`; without it the value reads back cleanly but registers no
 subscription.
@@ -635,12 +638,14 @@ only the WEF block is copied out of the full script.
 
 ```
 GET /api/v1/config/ca-info      (public)
-{"sha1": "BEBCA8…", "sha256": "9F:99:…", "pem_url": "/api/v1/config/ca-cert"}
+{"sha1": "BEBCA8…", "sha256": "9F:99:…", "client_sha1": "…", "client_sha256": "…", "pem_url": "/api/v1/config/ca-cert"}
 ```
 
-It is intentionally public: a WEF client needs the CA fingerprint before it
-has a client certificate. `sha1` is the `IssuerCA` value; `sha256` is the
-colon-separated display fingerprint.
+It is intentionally public: a WEF client needs the fingerprints before it has
+a client certificate. `sha1`/`sha256` identify the server CA served by
+`pem_url` and trusted in `LocalMachine\Root`; `client_sha1` is the `IssuerCA`
+value and `client_sha256` is its display fingerprint. In legacy single-CA
+mode the two pairs are identical.
 
 Windows agentless (native WEF) is unavailable when the collector runs with `WELC_TLS_MODE=off`
 (there is no CA/server certificate for the sidecar to present). The helper
@@ -776,8 +781,8 @@ sections hold only the failure described at the top of this document.
 | No `EventHorizon-PowerShellForward` task after setup | Registration failed, or the task was removed. | `schtasks.exe /query /tn EventHorizon-PowerShellForward /fo LIST` shows the task when present; rerun the helper script to recreate it. |
 | The shipper runs twice / duplicate events after upgrading | The old `EventHorizon-Forward` task survived beside the new one. | The helper deletes the legacy name on upgrade. If it still exists, run `schtasks.exe /delete /tn EventHorizon-Forward /f`. |
 | OpenWEC logs `NoCertificatesPresented` and no WEF events arrive | The Windows machine has no client certificate, or WinRM is not presenting it. OpenWEC's TLS collector is mutual TLS. | Issue a certificate in Windows Helper → Windows agentless (native WEF), save it as `wef-client.pfx` / `wef-client.password` next to the setup script, rerun the script, then confirm `Get-Service WinRM` and `Get-Service Wecsvc` are Running and the certificate is in the machine store with a private key, issued by the CA named in the SubscriptionManager entry's `IssuerCA` (`Get-ChildItem Cert:\LocalMachine\My`). |
-| `NoCertificatesPresented` after a bare `openssl s_client` or `curl` probe of `:5986` | The probe presents no client certificate. The OpenWEC listener is mutual TLS, so it drops the connection. | Expected behaviour, not a fault: the probe only proves the server certificate and CA chain. To test the WEF path, present a client certificate issued from the collector CA (Windows Helper → Windows agentless (native WEF)). |
-| `No WEF client certificate found` in the setup script | The `.pfx` is not in the script's folder, `-WefClientPfx` was not supplied, and no installed certificate chains to the collector CA. | Download the certificate from Windows Helper → Windows agentless (native WEF); rename the download to `wef-client.pfx` and put it next to the script with `wef-client.password`, or pass `-WefClientPfx`. |
+| `NoCertificatesPresented` after a bare `openssl s_client` or `curl` probe of `:5986` | The probe presents no client certificate. The OpenWEC listener is mutual TLS, so it drops the connection. | Expected behaviour, not a fault: the probe only proves the server certificate and CA chain. To test the WEF path, present a client certificate issued by the collector client CA (Windows Helper → Windows agentless (native WEF)). |
+| `No WEF client certificate found` in the setup script | The `.pfx` is not in the script's folder, `-WefClientPfx` was not supplied, and no installed certificate chains to the pinned client CA. | Download the certificate from Windows Helper → Windows agentless (native WEF); rename the download to `wef-client.pfx` and put it next to the script with `wef-client.password`, or pass `-WefClientPfx`. |
 | Certificate imported but authentication still fails / key access errors | `Wecsvc` runs as NETWORK SERVICE and cannot read the private key. | Rerun the generated script; it grants NETWORK SERVICE read access by SID (`*S-1-5-20:R`) with `icacls` on the key file computed from the certificate, and reads the ACL back. Check `Get-ChildItem Cert:\LocalMachine\My` shows `HasPrivateKey` for the WEF certificate. |
 | Security events never arrive (bookmark pinned at RecordId 1) while System/Application do | WEF reads event logs as `NETWORK SERVICE`; without membership in `Event Log Readers` the Security log cannot be opened. The subscription itself is healthy, so enumeration succeeds. | Rerun the generated WEF setup script: it adds `NETWORK SERVICE` to `Event Log Readers` and reads the group back before `wecutil qc`. Confirm with `net localgroup "Event Log Readers"`. |
 | `EventDelivery failed, error code 995` while `wecutil gr` shows successful enumeration | The subscription's `EndTo`/`NotifyTo` URL carries a collector address the Windows machine cannot resolve. Enumeration uses the address in the machine's `SubscriptionManager` policy; delivery uses the URL OpenWEC rendered from the WEF host. | Set `WELC_WEF_HOSTNAME` (or `WELC_PUBLIC_URL`) to a client-reachable IP or FQDN and recreate the collector (`docker compose -f docker-compose.release.yml up -d`); in `auto` mode it adds the host to the server certificate SANs, and OpenWEC restarts on it within about a minute. Confirm with `docker compose -f docker-compose.release.yml exec openwec cat /tmp/openwec.conf.toml`, then run a newly generated WEF setup script on the machine and delete the `SubscriptionManager` entry that names the other address. |

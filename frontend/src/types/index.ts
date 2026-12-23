@@ -406,6 +406,8 @@ export interface StatsResponse {
   total_events: number
   events_today: number
   events_24h: number
+  total_computers?: number
+  active_computers?: number
   computers: number
   computers_online: number
   findings_open: number
@@ -606,6 +608,25 @@ export interface LinuxConfigResponse {
   token_required?: boolean
   token_delivery?: string
   instructions: string[]
+  /** Per-machine key embedded in the script, or null (shared/preview). */
+  key_id?: number | null
+}
+
+/** One accepted per-machine ingest key (GET /api/v1/config/ingest-keys). */
+export interface IngestKey {
+  id: number
+  key: string
+  /** First machine that used the key; null until used. */
+  computer: string | null
+  created_at: string
+  last_used_at: string | null
+}
+
+export interface IngestKeyListResponse {
+  items: IngestKey[]
+  total: number
+  /** Whether the shared WELC_INGEST_TOKEN is also accepted. */
+  env_token_set: boolean
 }
 
 /** Result of POST /api/v1/llm/test. */
@@ -625,6 +646,19 @@ export interface TlsCertInfo {
   not_after?: string
   days_remaining?: number
   fingerprint?: string
+  /** True when the server certificate is issued under a name-constrained CA. */
+  constrained?: boolean
+}
+
+/** The server trust CA and, when split, the separate client issuer CA. */
+export interface TlsCaInfo extends TlsCertInfo {
+  /** Permitted DNS name constraints on the server CA; null when unconstrained. */
+  constraints: string[] | null
+  /** True when a separate client CA signs WEF client certificates. */
+  split: boolean
+  client_sha1?: string | null
+  client_sha256?: string | null
+  pem_url?: string
 }
 
 export interface TlsInfoResponse {
@@ -632,7 +666,14 @@ export interface TlsInfoResponse {
   mode: 'auto' | 'provided' | 'off' | string
   error?: string
   server: TlsCertInfo | null
-  ca: TlsCertInfo | null
+  ca: TlsCaInfo | null
+}
+
+/** Result of POST /api/v1/config/tls/ca-scope (admin-only). */
+export interface TlsCaScopeResponse {
+  status: string
+  restart_required: boolean
+  ca: TlsCaInfo | null
 }
 
 export interface SetupVerificationResponse {

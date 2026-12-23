@@ -81,12 +81,13 @@ the internet. `docs/CONFIGURATION.md` describes every setting named below.
   credentials. The interactive API docs are served, publicly, only with
   `WELC_API_DOCS=true`.
 - **Native Windows Event Forwarding.** OpenWEC on port 5986 accepts only
-  clients that present a certificate issued by the collector's CA (mutual
-  TLS). Client certificates are issued per machine through an admin-only
-  endpoint.
-- **CA private key.** `ca-key.pem` stays in the collector's certificate
-  directory with owner-only permissions. OpenWEC and the bridge receive only
-  copies of the certificates (and, for OpenWEC, the server key) they need.
+  clients that present a certificate issued by the collector's client CA (or
+  by the single collector CA in a legacy directory), mutual TLS. Client
+  certificates are issued per machine through an admin-only endpoint.
+- **CA private keys.** `ca-key.pem` and `client-ca-key.pem` stay in the
+  collector's certificate directory with owner-only permissions. OpenWEC and
+  the bridge receive only copies of the certificates (and, for OpenWEC, the
+  server key) they need.
 - **Request size.** Ingest request bodies are limited to 8 MiB. The bulk
   endpoint, which accepts gzip, applies the same limit after decompression.
 - **Browser hardening.** Every response carries `X-Content-Type-Options`,
@@ -102,9 +103,9 @@ the internet. `docs/CONFIGURATION.md` describes every setting named below.
 - **LLM analysis** is off until `WELC_LLM_ENABLED` is set.
 - **What the generated Windows scripts install.** Before running Sysmon they
   check its Microsoft signature, they check the Sysmon configuration against
-  the SHA-256 embedded when the script was generated, and they add a
-  collector CA to the trust store only if its fingerprints match the ones the
-  script carries.
+  the SHA-256 embedded when the script was generated, and they add the
+  collector server CA to the trust store only if its fingerprints match the
+  ones the script carries.
 
 ### Not protected by default
 
@@ -131,11 +132,28 @@ the internet. `docs/CONFIGURATION.md` describes every setting named below.
   token lives in the same volume.
 - **Containers run as root.** The collector and bridge images set no
   unprivileged user.
-- **The collector CA is trusted machine-wide.** The native WEF setup script,
-  and the laptop script over https, add the collector CA to the Windows
-  machine's Trusted Root store. The CA has no name constraints, so whoever
-  holds `ca-key.pem` can issue certificates those machines trust. Protect the
-  certificate directory like the collector itself.
+- **The collector server CA is trusted machine-wide.** The native WEF setup
+  script, and the laptop script over https, add the collector server CA
+  (`ca.pem`) to the Windows machine's Trusted Root store. Auto mode also
+  creates a separate client CA (`client-ca.pem`) that signs only per-machine
+  WEF client certificates; OpenWEC is the only party that trusts it, and
+  guests are not told to install it. On a fresh auto install the server CA can
+  carry DNS name constraints (`WELC_TLS_CA_NAME_CONSTRAINTS`, or the reissue
+  endpoint while no computers are enrolled), so a leaked server CA key can
+  issue only names in that permitted DNS scope instead of any name. The
+  constraints are DNS-only (Windows does not reliably enforce IP name
+  constraints). A legacy single-CA directory (`client-ca.pem` absent) keeps
+  the old behaviour: one unconstrained CA signs both server and client
+  certificates. Whoever holds any CA private key can issue the certificates
+  that CA is trusted for; protect the certificate directory like the
+  collector itself.
+- **Open question: Windows client-certificate presentation after the split.**
+  The WEF script checks that an installed client certificate chains to the
+  pinned client CA and sets `IssuerCA` to the client CA SHA-1, but Windows
+  (Schannel/WEF) may also require the client CA in `LocalMachine\Root` to
+  present the client certificate. The repository does not establish that;
+  test on a Windows host. If a guest stops presenting its client certificate
+  after the split, check whether the client CA needs to be trusted there.
 - **Generated scripts run with full rights.** The Windows setup script runs
   as Administrator, the Linux script as root, and the laptop script's
   one-time configuration as Administrator. They change audit policy, Sysmon,
@@ -163,7 +181,7 @@ administrators of the collector host.
 - Behaviour described under "Not protected by default", unless you find a way
   around a protection that is turned on, for example ingest without the token
   while `WELC_INGEST_TOKEN` is set, admin access without credentials, or WEF
-  delivery without a client certificate from the collector CA.
+  delivery without a client certificate from the collector's client CA.
 - Deployments reachable from the internet or other untrusted networks, and
   setups that run with `WELC_AUTH_MODE=none`.
 - Attacks in which the attacker already holds admin credentials, or write

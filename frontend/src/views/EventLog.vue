@@ -186,7 +186,39 @@ const page = ref(1)
 const pageSize = 25
 
 const computers = ref<ComputerResponse[]>([])
+// Whether the computer list was read: without it, a name missing from the
+// (still empty) list cannot be called unknown.
+const computersLoaded = ref(false)
 const channelList = ref<EventChannelList>({ names: [], families: [] })
+
+/** The listed computer the filter names, in any case (the filter ignores case). */
+const computerMatch = computed(() => {
+  const name = computer.value.trim().toLowerCase()
+  return name ? computers.value.find((entry) => entry.hostname.toLowerCase() === name) ?? null : null
+})
+
+/**
+ * The Computer select's options. A deep link can name a host this collector
+ * has never heard from: it stays selectable (and marked unknown) so the
+ * select shows what the URL carried instead of going blank. A listed host in
+ * another case is not unknown; the link's spelling stays the filter value
+ * while the option shows the stored one.
+ */
+const computerOptions = computed(() => {
+  const current = computer.value
+  const name = current.trim()
+  if (!name) return { extra: null }
+  const match = computerMatch.value
+  if (!match) return { extra: { value: current, label: `${name} (unknown)` } }
+  if (match.hostname !== current) return { extra: { value: current, label: match.hostname } }
+  return { extra: null }
+})
+
+// True only when the list was read and the linked host is not in it, so a
+// failed metadata request never lets the page claim a computer is unknown.
+const unknownComputer = computed(
+  () => computersLoaded.value && !!computer.value.trim() && !computerMatch.value,
+)
 
 const activeTab = ref('normal')
 
@@ -242,11 +274,18 @@ const windowLine = computed(() => {
   if (!scope) return ''
   return `Grouped over ${windowText(scope, fmtTime)}. From reaches back ${spanLabel(scope.max_hours)} at most.`
 })
-const emptyBody = computed(() =>
-  grouped.value
+const emptyTitle = computed(() => {
+  if (unknownComputer.value) return 'Unknown computer'
+  return grouped.value ? 'Nothing to group' : 'No events match'
+})
+const emptyBody = computed(() => {
+  if (unknownComputer.value) {
+    return `No computer named ${computer.value.trim()} has reported to this collector.`
+  }
+  return grouped.value
     ? `Nothing in this window matches. Set From to look further back (up to ${spanLabel(groupWindow.value?.max_hours ?? 168)}), or clear filters.`
-    : 'Try widening the time range or clearing filters. On page 1, new events appear by themselves unless a search or an end time is set.',
-)
+    : 'Try widening the time range or clearing filters. On page 1, new events appear by themselves unless a search or an end time is set.'
+})
 
 const levelOptions = [
   { value: '1', label: '1 · Critical' },
@@ -375,6 +414,7 @@ async function loadComputerOptions() {
   try {
     const res = await getComputers()
     computers.value = res.items ?? []
+    computersLoaded.value = true
   } catch {
     /* best-effort: the picker keeps its current options */
   }
@@ -727,6 +767,9 @@ onBeforeUnmount(() => {
           <label for="f-comp">Computer</label>
           <select id="f-comp" v-model="computer">
             <option value="">All</option>
+            <option v-if="computerOptions.extra" :value="computerOptions.extra.value">
+              {{ computerOptions.extra.label }}
+            </option>
             <option v-for="c in computers" :key="c.hostname" :value="c.hostname">{{ c.hostname }}</option>
           </select>
         </div>
@@ -815,9 +858,13 @@ onBeforeUnmount(() => {
 
       <EmptyState
         v-else-if="rows.length === 0"
-        :title="grouped ? 'Nothing to group' : 'No events match'"
+        :title="emptyTitle"
         :body="emptyBody"
-      />
+      >
+        <button v-if="unknownComputer" type="button" class="btn btn-sm" @click="clearComputerFilter">
+          Clear filter
+        </button>
+      </EmptyState>
 
       <div v-else class="stack" style="gap: 8px">
         <template v-for="row in rows" :key="row.key">

@@ -10,8 +10,11 @@ Run in the application image (the CA lives at /certs):
       eventhorizon-eventhorizon -m unittest discover -s /tests -v
 """
 import base64
+import shutil
+import tempfile
 import unittest
 from datetime import datetime
+from pathlib import Path
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes
@@ -20,6 +23,7 @@ from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from app import tlsutil, wefcert
+from app.config import settings
 
 
 class IssueClientCertTest(unittest.TestCase):
@@ -32,6 +36,9 @@ class IssueClientCertTest(unittest.TestCase):
             cls.pfx, cls.result["password"].encode("utf-8")
         )
         cls.ca = x509.load_pem_x509_certificate(
+            tlsutil.cert_paths()["client_ca"].read_bytes()
+        )
+        cls.server_ca = x509.load_pem_x509_certificate(
             tlsutil.cert_paths()["ca"].read_bytes()
         )
 
@@ -113,7 +120,8 @@ class IssueClientCertTest(unittest.TestCase):
         expected = self.cert.fingerprint(hashes.SHA1()).hex().upper()
         self.assertEqual(self.result["thumbprint_sha1"], expected)
         self.assertNotIn(":", self.result["thumbprint_sha1"])
-        self.assertEqual(self.result["ca_sha1"], wefcert.ca_fingerprints()["sha1"])
+        fingerprints = wefcert.ca_fingerprints()
+        self.assertEqual(self.result["ca_sha1"], fingerprints["client_sha1"])
         self.assertEqual(self.result["ca_sha1"], self.ca.fingerprint(hashes.SHA1()).hex().upper())
         self.assertEqual(len(self.result["ca_sha1"]), 40)
         self.assertIn(":", self.result["ca_sha256"])
@@ -121,6 +129,21 @@ class IssueClientCertTest(unittest.TestCase):
             self.result["ca_sha256"].replace(":", ""),
             self.ca.fingerprint(hashes.SHA256()).hex().upper(),
         )
+        # ca_fingerprints reports both CAs; the server pin is a different CA.
+        self.assertEqual(
+            fingerprints["sha1"], self.server_ca.fingerprint(hashes.SHA1()).hex().upper()
+        )
+        self.assertNotEqual(fingerprints["client_sha1"], fingerprints["sha1"])
+
+    def test_client_cert_issuer_is_the_client_ca_not_the_server_ca(self):
+        self.assertEqual(self.cert.issuer, self.ca.subject)
+        self.assertNotEqual(self.cert.issuer, self.server_ca.subject)
+        self.assertNotEqual(self.ca.subject, self.server_ca.subject)
+
+    def test_server_certificate_is_issued_by_the_server_ca(self):
+        server = x509.load_pem_x509_certificate(tlsutil.cert_paths()["cert"].read_bytes())
+        self.assertEqual(server.issuer, self.server_ca.subject)
+        self.assertNotEqual(server.issuer, self.ca.subject)
 
     def test_not_after_is_iso8601_with_timezone(self):
         parsed = datetime.fromisoformat(self.result["not_after"])
@@ -159,6 +182,49 @@ class IssueClientCertTest(unittest.TestCase):
     def test_empty_hostname_is_rejected(self):
         with self.assertRaises(ValueError):
             wefcert.issue_client_cert("")
+
+
+class LegacySingleCaTest(unittest.TestCase):
+    """A certificate directory without client-ca.pem keeps the old one-CA behaviour."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self._saved = {name: getattr(settings, name) for name in ("cert_dir", "tls_mode")}
+        source = tlsutil.cert_paths()
+        self.cert_dir = Path(self.tmp.name)
+        for key in ("ca", "ca_key", "cert", "key"):
+            shutil.copy2(source[key], self.cert_dir / source[key].name)
+        # Remove the client CA files from the copied set (they are created in
+        # the source directory by the CI setup or a prior test).
+        for name in ("client-ca.pem", "client-ca-key.pem"):
+            (self.cert_dir / name).unlink(missing_ok=True)
+        settings.cert_dir = self.tmp.name
+        settings.tls_mode = "auto"
+
+    def tearDown(self):
+        for name, value in self._saved.items():
+            setattr(settings, name, value)
+        self.tmp.cleanup()
+
+    def test_client_certs_are_signed_by_the_single_server_ca_and_legacy_is_logged(self):
+        with self.assertLogs("app.tlsutil", level="WARNING") as logs:
+            info = tlsutil.ensure_certs()
+        self.assertFalse(info["split"])
+        self.assertIn("legacy single-CA", "\n".join(logs.output))
+        self.assertIn("unconstrained", "\n".join(logs.output))
+        server_ca = x509.load_pem_x509_certificate(
+            tlsutil.cert_paths()["ca"].read_bytes()
+        )
+        result = wefcert.issue_client_cert("legacy.example.lan")
+        _, cert, chain = pkcs12.load_key_and_certificates(
+            base64.b64decode(result["pfx_b64"]), result["password"].encode("utf-8")
+        )
+        self.assertEqual(cert.issuer, server_ca.subject)
+        self.assertEqual(chain[0].subject, server_ca.subject)
+        fingerprints = wefcert.ca_fingerprints()
+        self.assertEqual(fingerprints["client_sha1"], fingerprints["sha1"])
+        self.assertEqual(fingerprints["client_sha256"], fingerprints["sha256"])
+        self.assertEqual(result["ca_sha1"], fingerprints["sha1"])
 
 
 if __name__ == "__main__":

@@ -14,8 +14,9 @@
 # rather than advertise a guessed address.
 #
 # The collector publishes what OpenWEC needs in <cert dir>/openwec/, which
-# compose mounts read-only at /certs: ca.pem, server-cert.pem, server-key.pem,
-# wef-hostname, and `generation`, a digest of the other four written last.
+# compose mounts read-only at /certs: ca.pem, client-ca.pem (the CA that
+# verifies WEF client certificates), server-cert.pem, server-key.pem,
+# wef-hostname, and `generation`, a digest of the others written last.
 # A host without Compose subpath support mounts the whole certificate volume
 # and sets OPENWEC_CERT_DIR=/certs/openwec instead; the template's __CERT_DIR__
 # placeholder follows whichever path is in use.
@@ -52,8 +53,9 @@ wait_for_files() {
     local waited=0 missing file
     while :; do
         missing=""
-        for file in "$CERT_DIR/ca.pem" "$CERT_DIR/server-cert.pem" \
-                    "$CERT_DIR/server-key.pem" "$HOSTNAME_FILE" "$GENERATION_FILE"; do
+        for file in "$CERT_DIR/ca.pem" "$CERT_DIR/client-ca.pem" \
+                    "$CERT_DIR/server-cert.pem" "$CERT_DIR/server-key.pem" \
+                    "$HOSTNAME_FILE" "$GENERATION_FILE"; do
             [ -r "$file" ] || missing="$missing $file"
         done
         if [ -z "$missing" ]; then

@@ -28,7 +28,8 @@ class WefPinTest(unittest.TestCase):
     def test_both_fingerprints_are_embedded(self):
         self.assertIn("$WefCaSha1 = '" + helper_renders.CA_SHA1 + "'", self.block)
         self.assertIn("$WefCaSha256 = '" + helper_renders.CA_SHA256 + "'", self.block)
-        self.assertIn("$WefIssuerCa = $WefCaSha1", self.block)
+        self.assertIn("$WefClientCaSha1 = '" + helper_renders.CLIENT_CA_SHA1 + "'", self.block)
+        self.assertIn("$WefIssuerCa = $WefClientCaSha1", self.block)
         self.assertNotIn("/api/v1/config/ca-info", self.block)
 
     def test_the_downloaded_ca_is_checked_before_it_is_trusted(self):
@@ -56,6 +57,23 @@ class WefPinTest(unittest.TestCase):
         block = build_forwarding_section("wef", "http://192.0.2.10:8000", "192.0.2.10", "8000",
                                          ca_sha1=helper_renders.CA_SHA1, ca_sha256="xyz")
         self.assertIn("$WefCaSha256 = ''", block)
+        # The client CA pin has its own placeholder and same normalisation.
+        colon1 = ":".join(["cd"] * 20)
+        block = build_forwarding_section(
+            "wef", "http://192.0.2.10:8000", "192.0.2.10", "8000",
+            ca_sha1=helper_renders.CA_SHA1, ca_sha256=helper_renders.CA_SHA256,
+            client_ca_sha1=colon1,
+        )
+        self.assertIn("$WefClientCaSha1 = '" + "CD" * 20 + "'", block)
+        self.assertIn("$WefIssuerCa = $WefClientCaSha1", block)
+
+    def test_legacy_single_ca_falls_back_to_the_server_ca_pin(self):
+        block = build_forwarding_section(
+            "wef", "http://192.0.2.10:8000", "192.0.2.10", "8000",
+            ca_sha1=helper_renders.CA_SHA1, ca_sha256=helper_renders.CA_SHA256,
+        )
+        self.assertIn("$WefClientCaSha1 = '" + helper_renders.CA_SHA1 + "'", block)
+        self.assertIn("$WefIssuerCa = $WefClientCaSha1", block)
 
 
 class CaCheckFunctionTest(unittest.TestCase):
@@ -97,6 +115,7 @@ class PinRouteTest(unittest.TestCase):
         fingerprints = wefcert.ca_fingerprints()
         self.sha1 = fingerprints["sha1"]
         self.sha256 = fingerprints["sha256"].replace(":", "")
+        self.client_sha1 = fingerprints["client_sha1"]
 
     def tearDown(self):
         self.client.close()
@@ -115,9 +134,13 @@ class PinRouteTest(unittest.TestCase):
         wef = self.script("/api/v1/helper/windows", forwarder="wef")
         self.assertIn("$WefCaSha1 = '" + self.sha1 + "'", wef)
         self.assertIn("$WefCaSha256 = '" + self.sha256 + "'", wef)
+        self.assertIn("$WefClientCaSha1 = '" + self.client_sha1 + "'", wef)
+        self.assertNotEqual(self.client_sha1, self.sha1)
         laptop = self.script("/api/v1/config/laptop-script")
         self.assertIn("$CollectorCaSha1   = '" + self.sha1 + "'", laptop)
         self.assertIn("$CollectorCaSha256 = '" + self.sha256 + "'", laptop)
+        # The laptop trusts the server CA, not the client CA.
+        self.assertNotIn(self.client_sha1, laptop)
 
     def test_http_laptop_scripts_carry_no_pin(self):
         settings.public_url = "http://192.0.2.10:8000"

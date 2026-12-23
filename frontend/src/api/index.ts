@@ -35,6 +35,8 @@ import type {
   FindingResponse,
   FindingStatus,
   HealthResponse,
+  IngestKey,
+  IngestKeyListResponse,
   IocDisclaimer,
   IocListResponse,
   IocMatchListResponse,
@@ -44,6 +46,8 @@ import type {
   LlmTestResponse,
   SetupVerificationResponse,
   StatsResponse,
+  TlsCaInfo,
+  TlsCaScopeResponse,
   TlsCertInfo,
   TlsInfoResponse,
   WefClientCertResponse,
@@ -614,8 +618,32 @@ function certificateInfo(value: unknown): TlsCertInfo | null {
     subject: stringField(record, 'subject', 'subject_dn', 'common_name'),
     sans,
     not_after: stringField(record, 'not_after', 'expires_at', 'notAfter'),
-    days_remaining: numberField(record, 'days_remaining', 'days_until_expiry'),
+    days_remaining: numberField(
+      record,
+      'days_remaining',
+      'days_left',
+      'days_until_expiry',
+    ),
     fingerprint,
+    constrained: record.constrained === true,
+  }
+}
+
+function caInfo(value: unknown): TlsCaInfo | null {
+  const base = certificateInfo(value)
+  if (!base) return null
+  const record = value as Record<string, unknown>
+  const constraintsRaw = record.constraints
+  const constraints = Array.isArray(constraintsRaw)
+    ? constraintsRaw.filter((entry): entry is string => typeof entry === 'string')
+    : null
+  return {
+    ...base,
+    constraints,
+    split: record.split === true,
+    client_sha1: stringField(record, 'client_sha1'),
+    client_sha256: stringField(record, 'client_sha256'),
+    pem_url: stringField(record, 'pem_url'),
   }
 }
 
@@ -631,8 +659,20 @@ export async function getTlsInfo(): Promise<TlsInfoResponse> {
     mode: typeof raw.mode === 'string' ? raw.mode : 'off',
     error: typeof raw.error === 'string' && raw.error ? raw.error : undefined,
     server: certificateInfo(raw.server_cert ?? raw.server ?? raw.cert ?? raw.certificate),
-    ca: certificateInfo(raw.ca ?? raw.ca_cert),
+    ca: caInfo(raw.ca ?? raw.ca_cert),
   }
+}
+
+/**
+ * Reissue the auto-mode CA pair with DNS name constraints (admin-only).
+ * The collector enforces confirm=true, WELC_TLS_MODE=auto and no enrolled
+ * computers; 409 otherwise.
+ */
+export function setTlsCaScope(domains: string[]): Promise<TlsCaScopeResponse> {
+  return fetchApi<TlsCaScopeResponse>('/config/tls/ca-scope', {
+    method: 'POST',
+    body: JSON.stringify({ domains, confirm: true }),
+  })
 }
 
 /** Public CA certificate download (used directly as an <a href>). */
@@ -680,12 +720,33 @@ export function issueWefClientCert(hostname: string): Promise<WefClientCertRespo
 export function getLinuxHelper(params: {
   computer?: string
   profile?: 'baseline' | 'investigate'
+  key_id?: number | null
 } = {}): Promise<LinuxConfigResponse> {
   const q = buildQuery({
     computer: params.computer,
     profile: params.profile,
+    key_id: params.key_id,
   })
   return fetchApi<LinuxConfigResponse>(`/helper/linux${q}`)
+}
+
+/** Per-machine ingest keys (admin-only). */
+export function getIngestKeys(): Promise<IngestKeyListResponse> {
+  return fetchApi<IngestKeyListResponse>('/config/ingest-keys')
+}
+
+export function createIngestKey(
+  options: { quietUnauthorized?: boolean } = {},
+): Promise<IngestKey & { status: string }> {
+  return fetchApi<IngestKey & { status: string }>('/config/ingest-keys', {
+    method: 'POST',
+    body: JSON.stringify({}),
+    quietUnauthorized: options.quietUnauthorized,
+  })
+}
+
+export function deleteIngestKey(id: number): Promise<{ status: string }> {
+  return fetchApi<{ status: string }>(`/config/ingest-keys/${id}`, { method: 'DELETE' })
 }
 
 export function getStats(): Promise<StatsResponse> {

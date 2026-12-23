@@ -69,7 +69,7 @@ class Settings(BaseSettings):
     # Peers whose X-Forwarded-* headers uvicorn trusts (comma-separated, "*"
     # for any).  Loopback by default: a reverse proxy on the same host.
     forwarded_allow_ips: str = "127.0.0.1"
-    version: str = "0.1.15"
+    version: str = "0.1.16"
 
     # --- Identity -----------------------------------------------------------
     hostname: str = "eventhorizon"
@@ -101,6 +101,10 @@ class Settings(BaseSettings):
     # Extra SANs for the auto-generated server certificate: comma-separated
     # DNS names and/or IP addresses (each value is auto-detected).
     tls_extra_sans: str = ""
+    # Permitted DNS name subtrees for the auto-generated server CA, comma-
+    # separated. Empty means unconstrained. Applied only when the CA is first
+    # created; an existing CA is never rotated.
+    tls_ca_name_constraints: str = ""
     # Group that owns server-key.pem / ca-key.pem (mode 0640).  OpenWEC runs
     # as uid/gid 1000 and must be able to read the server key.
     tls_key_gid: int = 1000

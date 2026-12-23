@@ -29,6 +29,7 @@ echo "openwec $*" >> "$FAKE_LOG"
 """
 FILES = {
     "ca.pem": "ca\n",
+    "client-ca.pem": "client-ca\n",
     "server-cert.pem": "cert\n",
     "server-key.pem": "key\n",
     "wef-hostname": "wef.example.lan\n",
@@ -119,7 +120,7 @@ class EntrypointWatcherTest(unittest.TestCase):
         # The wrapper image bakes the template in; a host without Compose
         # subpath support mounts the whole certificate volume and points
         # OPENWEC_CERT_DIR at the published subdirectory instead.
-        self.template.write_text('ca_certificate = "__CERT_DIR__/ca.pem"\n')
+        self.template.write_text('ca_certificate = "__CERT_DIR__/client-ca.pem"\n')
         env = dict(
             os.environ,
             OPENWEC_CERT_DIR=str(self.certs),
@@ -131,7 +132,7 @@ class EntrypointWatcherTest(unittest.TestCase):
             ["bash", str(ENTRYPOINT)], env=env, capture_output=True, text=True, timeout=10
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn(f'ca_certificate = "{self.certs}/ca.pem"', self.rendered.read_text())
+        self.assertIn(f'ca_certificate = "{self.certs}/client-ca.pem"', self.rendered.read_text())
 
     def test_a_new_generation_restarts_openwecd_with_sigterm(self):
         proc = self.start()
@@ -156,6 +157,17 @@ class EntrypointWatcherTest(unittest.TestCase):
         self.assertIsNone(proc.poll())
         self.assertNotIn("started", self.log_text())
         (self.certs / "server-key.pem").write_text("key\n")
+        self.publish_generation("1111")
+        self.assertTrue(self.wait_for(lambda: "started" in self.log_text(), 5))
+
+    def test_waits_for_the_client_ca(self):
+        (self.certs / "client-ca.pem").unlink()
+        (self.certs / "generation").unlink()
+        proc = self.start()
+        time.sleep(1.2)
+        self.assertIsNone(proc.poll())
+        self.assertNotIn("started", self.log_text())
+        (self.certs / "client-ca.pem").write_text("client-ca\n")
         self.publish_generation("1111")
         self.assertTrue(self.wait_for(lambda: "started" in self.log_text(), 5))
 

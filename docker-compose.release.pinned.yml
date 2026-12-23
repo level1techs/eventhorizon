@@ -1,8 +1,8 @@
 # Digest-pinned Event Horizon release stack: regenerate per release.
 #
-# Pinned to v0.1.14: all three packages are public and were pulled anonymously
-# on 2026-12-12; the digests are recorded in docs/VERSIONS.md, "Published
-# images (v0.1.14)".
+# Pinned to v0.1.15: all three packages are public and were pulled anonymously
+# on 2026-12-13; the digests are recorded in docs/VERSIONS.md, "Published
+# images (v0.1.15)".
 #
 # This file is a copy of docker-compose.release.yml with each image: line
 # replaced by the immutable digest published by the release workflow.  Do not
@@ -26,7 +26,7 @@ x-logging: &default-logging
 
 services:
   eventhorizon:
-    image: ghcr.io/level1techs/eventhorizon@sha256:c7f5c21414aeac1b74c59a7a838fed62a194eee3947eac2e84a6661bea752a01
+    image: ghcr.io/level1techs/eventhorizon@sha256:b7025a8103ca5f61ed291d8bf9aeb53a0e51664bcb6a8d271f2f902dbb461b75
     ports:
       # WELC_BIND_ADDRESS empty: every interface (IPv4 and IPv6).  Set it to
       # 127.0.0.1 behind a reverse proxy on the same host.
@@ -84,7 +84,7 @@ services:
     logging: *default-logging
 
   openwec:
-    image: ghcr.io/level1techs/eventhorizon-openwec@sha256:8a5f30e1e2653110ab10fc9d1da5ced08905f657c23584bbf97a5881fc37caaa
+    image: ghcr.io/level1techs/eventhorizon-openwec@sha256:534854dff7b6709a46fa6e9f8452a2835af49b64c9daee844c5723cd5cea3597
     ports:
       # WELC_WEF_BIND_ADDRESS empty: every interface.  Windows clients connect here.
       - "${WELC_WEF_BIND_ADDRESS:-}:5986:5986"
@@ -124,7 +124,7 @@ services:
     logging: *default-logging
 
   tcp-bridge:
-    image: ghcr.io/level1techs/eventhorizon-bridge@sha256:8361b6801668e551707bbee080656e6eaea85695077a37c071644bad6fb5221b
+    image: ghcr.io/level1techs/eventhorizon-bridge@sha256:fb9176292255b7a9278fabe781dbdb8c38cad27b6de9b327593236690e2fcb18
     # Documentation only: `expose` neither grants nor restricts access.  The
     # `wef` and `backend` networks decide who can connect.
     expose:

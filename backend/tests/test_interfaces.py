@@ -7,7 +7,8 @@
   subscriber dropped for not reading has its stream ended so it reconnects
   (it used to stay connected and deaf).
 * The event list's host filter is exact and case-insensitive (it was a
-  substring match).  GET /events/channels lists channels.
+  substring match), and the Event Log's `computer` spelling is an alias for
+  it.  GET /events/channels lists channels.
 * Severity comes from one normalizer that knows numeric levels; finding
   evidence rows carry it, and the findings list reports severity_counts
   under the status and type filters.
@@ -132,6 +133,25 @@ class EventApiTest(_Case):
         self.ingest([ev(host="PC1", message="a"), ev(host="pc1", message="b"), ev(host="PC10", message="c")])
         items = self.client.get("/api/v1/events", params={"source_computer": "PC1"}).json()["items"]
         self.assertEqual(sorted(i["message"] for i in items), ["a", "b"])
+
+    def test_computer_is_an_alias_for_the_host_filter(self):
+        # The Event Log writes `computer` into its deep links and bookmarks;
+        # the list must select what `source_computer` selects, not ignore it.
+        self.ingest([ev(host="PC1", message="a"), ev(host="pc1", message="b"), ev(host="PC10", message="c")])
+        aliased = self.client.get("/api/v1/events", params={"computer": "PC1"}).json()
+        self.assertEqual(sorted(i["message"] for i in aliased["items"]), ["a", "b"])
+        self.assertEqual(aliased["total"], 2)
+        # Case-insensitive, like source_computer: senders disagree on case.
+        lower = self.client.get("/api/v1/events", params={"computer": "pc1"}).json()
+        self.assertEqual(sorted(i["message"] for i in lower["items"]), ["a", "b"])
+        # A name no event carries selects nothing; it must not fall back to
+        # the whole table.
+        missing = self.client.get("/api/v1/events", params={"computer": "NOPE"}).json()
+        self.assertEqual((missing["total"], missing["items"]), (0, []))
+        # When both spellings are given, the canonical one wins.
+        both = self.client.get(
+            "/api/v1/events", params={"computer": "PC10", "source_computer": "PC1"}).json()
+        self.assertEqual(sorted(i["message"] for i in both["items"]), ["a", "b"])
 
     def test_channels_route(self):
         self.ingest([ev(channel="Security"), ev(channel="Security"), ev(channel="System")])
